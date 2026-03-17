@@ -20,6 +20,8 @@ tokio = { version = "1.36", features = ["full"] }
 quinn = "0.10"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+sysinfo = { version = "0.35", features = ["system", "multithread", "network"] }
 chrono = "0.4"
 clap = { version = "4.0", features = ["derive"] }
 anyhow = "1.0"
@@ -32,7 +34,7 @@ futures = "0.3"
 axum = { version = "0.7", features = ["macros", "ws"] }
 tower = "0.4"
 tower-http = { version = "0.5", features = ["cors"] }
-reqwest = { version = "0.11", features = ["json"] }
+reqwest = { version = "0.11", default-features = false, features = ["json", "rustls-tls"] }
 rayon = "1"
 toml = "0.8"
 uuid = { version = "1.0", features = ["v4"] }
@@ -46,7 +48,7 @@ wasmtime = "42"
 rocksdb = { version = "0.20", features = ["snappy", "lz4", "zstd"], default-features = false }
 
 # SDK dependency
-# siput-sdk = { path = "sdk/rust" }
+# siput-sdk path dependency is disabled to avoid cyclic dependency.\n# Use siput-sdk as an external crate from SDK workspace or Cargo feature as needed.
 
 [dev-dependencies]
 wat = "1.0"

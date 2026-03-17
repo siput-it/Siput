@@ -718,9 +718,25 @@ impl NodeRuntime {
         self.discovery_manager.get_connected_peer_ids()
     }
 
-    /// Get peer count
+    /// Get peer count (P2P connections)
     pub fn get_peer_count(&self) -> usize {
         self.get_connected_peers().len()
+    }
+
+    /// Get current height from blockchain storage (tip height)
+    pub fn get_current_height(&self) -> u64 {
+        self.blockdag
+            .read()
+            .get_tip_blocks()
+            .iter()
+            .map(|b| b.header.chain_height)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Get connected peer count alias for external callers
+    pub fn get_connection_count(&self) -> usize {
+        self.get_peer_count()
     }
 
     /// Get current mining hash rate in hashes per second (approximate)
