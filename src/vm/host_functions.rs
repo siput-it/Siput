@@ -1,5 +1,5 @@
-use wasmtime::*;
 use crate::vm::wasm_runtime::RuntimeState;
+use wasmtime::*;
 
 // Every host function is implemented as a named free function rather than an
 // inline closure.  This simplifies type inference and guarantees that the

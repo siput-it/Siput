@@ -1,9 +1,9 @@
-use rocksdb::{DB, Options};
+use rocksdb::{Options, DB};
 
 // some helper utilities are currently unused but may be handy later
+use crate::vm::wasm_runtime::Storage;
 #[allow(dead_code)]
 use std::sync::Arc;
-use crate::vm::wasm_runtime::Storage;
 
 /// Simple wrapper around RocksDB for contract storage
 #[derive(Clone, Debug)]
@@ -39,7 +39,7 @@ impl ContractStorage {
 
     /// Combine contract address and key into a single DB key
     #[allow(dead_code)]
-    fn make_key(contract: &[u8;20], key: &[u8]) -> Vec<u8> {
+    fn make_key(contract: &[u8; 20], key: &[u8]) -> Vec<u8> {
         let mut k = Vec::with_capacity(20 + key.len());
         k.extend_from_slice(contract);
         k.extend_from_slice(key);
@@ -58,7 +58,7 @@ impl ContractStorage {
         }
     }
 
-    pub fn initialize_contract(&self, _address: [u8;20]) -> Result<(), String> {
+    pub fn initialize_contract(&self, _address: [u8; 20]) -> Result<(), String> {
         // nothing special yet, but we could set up namespace or default values
         Ok(())
     }

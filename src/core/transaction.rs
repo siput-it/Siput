@@ -1,6 +1,6 @@
-use sha2::{Digest, Sha256};
 use secp256k1::{Message, PublicKey, Secp256k1, SecretKey};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::crypto::{CryptoAlgorithm, Signature};
 
@@ -9,10 +9,25 @@ pub type BlockHash = [u8; 32];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum TxPayload {
-    Transfer { to: Address, amount: u64 },
-    Coinbase { to: Address, amount: u64, height: u64, blue_score: u64 },
-    ContractDeploy { wasm_code: Vec<u8>, init_args: Vec<u8> },
-    ContractCall { contract_address: Address, method: String, args: Vec<u8> },
+    Transfer {
+        to: Address,
+        amount: u64,
+    },
+    Coinbase {
+        to: Address,
+        amount: u64,
+        height: u64,
+        blue_score: u64,
+    },
+    ContractDeploy {
+        wasm_code: Vec<u8>,
+        init_args: Vec<u8>,
+    },
+    ContractCall {
+        contract_address: Address,
+        method: String,
+        args: Vec<u8>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -27,12 +42,26 @@ pub struct Transaction {
 
 impl Transaction {
     /// Generic constructor (alias for new_transfer) to preserve existing test expectations
-    pub fn new(from: Address, to: Address, amount: u64, nonce: u64, gas_limit: u64, gas_price: u64) -> Self {
+    pub fn new(
+        from: Address,
+        to: Address,
+        amount: u64,
+        nonce: u64,
+        gas_limit: u64,
+        gas_price: u64,
+    ) -> Self {
         Self::new_transfer(from, to, amount, nonce, gas_limit, gas_price)
     }
 
     /// convenience ctor for transfer payload
-    pub fn new_transfer(from: Address, to: Address, amount: u64, nonce: u64, gas_limit: u64, gas_price: u64) -> Self {
+    pub fn new_transfer(
+        from: Address,
+        to: Address,
+        amount: u64,
+        nonce: u64,
+        gas_limit: u64,
+        gas_price: u64,
+    ) -> Self {
         Self {
             from,
             payload: TxPayload::Transfer { to, amount },
@@ -48,10 +77,20 @@ impl Transaction {
         Self::new_transfer([0; 20], [0; 20], 0, 0, 0, 0)
     }
 
-    pub fn new_deploy(from: Address, wasm_code: Vec<u8>, init_args: Vec<u8>, nonce: u64, gas_limit: u64, gas_price: u64) -> Self {
+    pub fn new_deploy(
+        from: Address,
+        wasm_code: Vec<u8>,
+        init_args: Vec<u8>,
+        nonce: u64,
+        gas_limit: u64,
+        gas_price: u64,
+    ) -> Self {
         Self {
             from,
-            payload: TxPayload::ContractDeploy { wasm_code, init_args },
+            payload: TxPayload::ContractDeploy {
+                wasm_code,
+                init_args,
+            },
             nonce,
             gas_limit,
             gas_price,
@@ -59,10 +98,22 @@ impl Transaction {
         }
     }
 
-    pub fn new_call(from: Address, contract_address: Address, method: String, args: Vec<u8>, nonce: u64, gas_limit: u64, gas_price: u64) -> Self {
+    pub fn new_call(
+        from: Address,
+        contract_address: Address,
+        method: String,
+        args: Vec<u8>,
+        nonce: u64,
+        gas_limit: u64,
+        gas_price: u64,
+    ) -> Self {
         Self {
             from,
-            payload: TxPayload::ContractCall { contract_address, method, args },
+            payload: TxPayload::ContractCall {
+                contract_address,
+                method,
+                args,
+            },
             nonce,
             gas_limit,
             gas_price,
@@ -73,7 +124,8 @@ impl Transaction {
     pub fn sign(&mut self, private_key: &SecretKey) -> Result<(), String> {
         let secp = Secp256k1::new();
         let message = self.hash();
-        let message = Message::from_digest_slice(&message).map_err(|e| format!("Invalid message: {}", e))?;
+        let message =
+            Message::from_digest_slice(&message).map_err(|e| format!("Invalid message: {}", e))?;
         let sig = secp.sign_ecdsa_recoverable(&message, private_key);
         let (recovery_id, sig_bytes) = sig.serialize_compact();
         let mut full_sig = Vec::with_capacity(65);
@@ -95,19 +147,31 @@ impl Transaction {
                 hasher.update(to);
                 hasher.update(&amount.to_le_bytes());
             }
-            TxPayload::Coinbase { to, amount, height, blue_score } => {
+            TxPayload::Coinbase {
+                to,
+                amount,
+                height,
+                blue_score,
+            } => {
                 hasher.update(&[1u8]);
                 hasher.update(to);
                 hasher.update(&amount.to_le_bytes());
                 hasher.update(&height.to_le_bytes());
                 hasher.update(&blue_score.to_le_bytes());
             }
-            TxPayload::ContractDeploy { wasm_code, init_args } => {
+            TxPayload::ContractDeploy {
+                wasm_code,
+                init_args,
+            } => {
                 hasher.update(&[2u8]);
                 hasher.update(&Sha256::digest(wasm_code));
                 hasher.update(&Sha256::digest(init_args));
             }
-            TxPayload::ContractCall { contract_address, method, args } => {
+            TxPayload::ContractCall {
+                contract_address,
+                method,
+                args,
+            } => {
                 hasher.update(&[3u8]);
                 hasher.update(contract_address);
                 hasher.update(method.as_bytes());
@@ -129,12 +193,17 @@ impl Transaction {
         }
         let secp = Secp256k1::new();
         let message = self.hash();
-        let message = Message::from_digest_slice(&message).map_err(|e| format!("Invalid message: {}", e))?;
+        let message =
+            Message::from_digest_slice(&message).map_err(|e| format!("Invalid message: {}", e))?;
         let recovery_id = secp256k1::ecdsa::RecoveryId::from_i32(self.signature.data[64] as i32)
             .map_err(|e| format!("Invalid recovery id: {}", e))?;
-        let sig = secp256k1::ecdsa::RecoverableSignature::from_compact(&self.signature.data[0..64], recovery_id)
-            .map_err(|e| format!("Invalid signature: {}", e))?;
-        let pubkey = secp.recover_ecdsa(&message, &sig)
+        let sig = secp256k1::ecdsa::RecoverableSignature::from_compact(
+            &self.signature.data[0..64],
+            recovery_id,
+        )
+        .map_err(|e| format!("Invalid signature: {}", e))?;
+        let pubkey = secp
+            .recover_ecdsa(&message, &sig)
             .map_err(|e| format!("Signature recovery failed: {}", e))?;
         Ok(pubkey)
     }
@@ -252,7 +321,10 @@ mod tests {
         let from: Address = [1; 20];
         let to: Address = [2; 20];
         let mut tx = Transaction::new_transfer(from, to, 100, 1, 21000, 1);
-        tx.signature = Signature { algorithm: CryptoAlgorithm::Secp256k1, data: vec![0; 65] }; // Invalid signature
+        tx.signature = Signature {
+            algorithm: CryptoAlgorithm::Secp256k1,
+            data: vec![0; 65],
+        }; // Invalid signature
         assert!(tx.validate_basic().is_err());
     }
 }

@@ -1,10 +1,10 @@
-use std::sync::Arc;
-use parking_lot::RwLock;
-use tokio::sync::mpsc;
-use libp2p::PeerId;
 use crate::core::{Block, Transaction};
 use crate::network::message::NetworkMessage;
 use crate::network::PeerManager;
+use libp2p::PeerId;
+use parking_lot::RwLock;
+use std::sync::Arc;
+use tokio::sync::mpsc;
 
 /// Gossip protocol for broadcasting blocks and transactions
 pub struct GossipProtocol {
@@ -101,7 +101,8 @@ impl GossipProtocol {
                     seen.insert(block_hash);
                 }
                 // Re-broadcast to other peers
-                self.broadcast_message(NetworkMessage::NewBlock(block)).await?;
+                self.broadcast_message(NetworkMessage::NewBlock(block))
+                    .await?;
             }
             NetworkMessage::NewTransaction(tx) => {
                 let tx_hash = tx.hash();
@@ -113,7 +114,8 @@ impl GossipProtocol {
                     seen.insert(tx_hash);
                 }
                 // Re-broadcast to other peers
-                self.broadcast_message(NetworkMessage::NewTransaction(tx)).await?;
+                self.broadcast_message(NetworkMessage::NewTransaction(tx))
+                    .await?;
             }
             _ => {
                 // Other message types are handled elsewhere

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# prepare environment for building the Cytah-speed project
+# prepare environment for building the Siput-speed project
 # install required C/C++ toolchain for native crates like rocksdb
 
 set -euo pipefail

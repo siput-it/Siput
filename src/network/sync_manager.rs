@@ -1,14 +1,14 @@
-use std::collections::HashSet;
-use std::sync::Arc;
-use parking_lot::RwLock;
-use tokio::sync::mpsc;
-use libp2p::PeerId;
-use crate::core::{Block, BlockHash};
 use crate::core::block::BlockHeader;
+use crate::core::{Block, BlockHash};
 use crate::dag::blockdag::BlockDAG;
 use crate::network::message::NetworkMessage;
 use crate::network::PeerManager;
 use crate::state::state_manager::StateManager;
+use libp2p::PeerId;
+use parking_lot::RwLock;
+use std::collections::HashSet;
+use std::sync::Arc;
+use tokio::sync::mpsc;
 
 /// Sync manager for DAG synchronization across peers
 pub struct SyncManager {
@@ -49,7 +49,8 @@ impl SyncManager {
         let sync_peers = self.peer_manager.get_sync_peers(1);
         if let Some(peer) = sync_peers.first() {
             let message = NetworkMessage::RequestDag;
-            self.message_sender.send((peer.clone(), message))
+            self.message_sender
+                .send((peer.clone(), message))
                 .map_err(|e| format!("Failed to send sync request: {}", e))?;
         }
 
@@ -100,7 +101,7 @@ impl SyncManager {
                 from: [0u8; 32], // Request from genesis (all new blocks)
                 max: 1000,       // Request up to 1000 headers at a time
             };
-            
+
             if let Err(e) = self.message_sender.send((peer.clone(), message)) {
                 tracing::warn!("Failed to request headers from peer {}: {}", peer, e);
                 continue;
@@ -135,7 +136,8 @@ impl SyncManager {
             // Send request to peers
             for peer in &sync_peers {
                 let message = NetworkMessage::RequestBlock(hash.clone());
-                self.message_sender.send((peer.clone(), message))
+                self.message_sender
+                    .send((peer.clone(), message))
                     .map_err(|e| format!("Failed to send block request: {}", e))?;
             }
         }
@@ -176,7 +178,10 @@ impl SyncManager {
     /// Each header is accompanied by the block hash so we can request missing
     /// blocks directly. This implementation detects which hashes are missing
     /// locally and requests them from available peers.
-    pub async fn handle_headers(&self, headers: Vec<(BlockHash, BlockHeader)>) -> Result<(), String> {
+    pub async fn handle_headers(
+        &self,
+        headers: Vec<(BlockHash, BlockHeader)>,
+    ) -> Result<(), String> {
         let mut missing = Vec::new();
 
         {
@@ -189,7 +194,10 @@ impl SyncManager {
         }
 
         if !missing.is_empty() {
-            tracing::info!(count = missing.len(), "Detected missing blocks from headers, requesting...");
+            tracing::info!(
+                count = missing.len(),
+                "Detected missing blocks from headers, requesting..."
+            );
             self.request_missing_blocks(missing).await?;
         }
 
@@ -204,7 +212,7 @@ impl SyncManager {
                 let dag = self.dag.read();
                 let order = dag.get_topological_order();
                 let mut headers = Vec::new();
-                let mut include = from == [0u8;32];
+                let mut include = from == [0u8; 32];
                 for hash in order {
                     if !include {
                         if hash == from {
@@ -219,7 +227,9 @@ impl SyncManager {
                         }
                     }
                 }
-                let _ = self.message_sender.send((peer, NetworkMessage::Headers(headers)));
+                let _ = self
+                    .message_sender
+                    .send((peer, NetworkMessage::Headers(headers)));
                 Ok(())
             }
             NetworkMessage::Headers(headers) => {
@@ -234,7 +244,9 @@ impl SyncManager {
                         blocks.push(b);
                     }
                 }
-                let _ = self.message_sender.send((peer, NetworkMessage::Blocks(blocks)));
+                let _ = self
+                    .message_sender
+                    .send((peer, NetworkMessage::Blocks(blocks)));
                 Ok(())
             }
             NetworkMessage::RequestState => {
@@ -243,7 +255,9 @@ impl SyncManager {
                     let s = self.state.lock();
                     bincode::serialize(&*s).map_err(|e| e.to_string())?
                 };
-                let _ = self.message_sender.send((peer, NetworkMessage::StateSnapshot(snapshot)));
+                let _ = self
+                    .message_sender
+                    .send((peer, NetworkMessage::StateSnapshot(snapshot)));
                 Ok(())
             }
             _ => Ok(()),

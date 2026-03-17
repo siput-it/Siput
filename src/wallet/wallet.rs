@@ -1,9 +1,9 @@
-use secp256k1::{Secp256k1, SecretKey, PublicKey, Message};
+use secp256k1::{Message, PublicKey, Secp256k1, SecretKey};
 
 // ensure serde serialization is available for secret and public keys
-use serde::{Deserialize, Serialize};
 use rand::{thread_rng, Rng};
-use sha2::{Sha256, Digest};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fs;
 
 /// Wallet structure for managing keys and signing transactions
@@ -49,14 +49,14 @@ impl Wallet {
         }
     }
 
-    /// Convert public key to address format: cyt + hash(public_key)
+    /// Convert public key to address format: spt + hash(public_key)
     fn public_key_to_address(public_key: &PublicKey) -> String {
         let pub_key_bytes = public_key.serialize();
         let mut hasher = Sha256::new();
         hasher.update(&pub_key_bytes);
         let hash = hasher.finalize();
         let hash_hex = hex::encode(&hash[..20]); // Take first 20 bytes
-        format!("cyt{}", hash_hex)
+        format!("spt{}", hash_hex)
     }
 
     /// Sign a transaction message
@@ -73,12 +73,17 @@ impl Wallet {
     }
 
     /// Verify a signature
-    pub fn verify_signature(&self, message: &[u8], signature: &[u8]) -> Result<bool, Box<dyn std::error::Error>> {
+    pub fn verify_signature(
+        &self,
+        message: &[u8],
+        signature: &[u8],
+    ) -> Result<bool, Box<dyn std::error::Error>> {
         let secp = Secp256k1::new();
         let digest = Sha256::digest(message);
         let message = Message::from_digest_slice(&digest)?;
         let recovery_id = secp256k1::ecdsa::RecoveryId::from_i32(signature[64] as i32)?;
-        let sig = secp256k1::ecdsa::RecoverableSignature::from_compact(&signature[0..64], recovery_id)?;
+        let sig =
+            secp256k1::ecdsa::RecoverableSignature::from_compact(&signature[0..64], recovery_id)?;
         let recovered_pubkey = secp.recover_ecdsa(&message, &sig)?;
         Ok(recovered_pubkey == self.public_key)
     }
@@ -105,8 +110,8 @@ mod tests {
     #[test]
     fn test_wallet_generation() {
         let wallet = Wallet::new();
-        assert!(wallet.address.starts_with("cyt"));
-        assert_eq!(wallet.address.len(), 43); // cyt + 40 hex chars
+        assert!(wallet.address.starts_with("spt"));
+        assert_eq!(wallet.address.len(), 43); // spt + 40 hex chars
     }
 
     #[test]

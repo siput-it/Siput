@@ -6,5 +6,5 @@ pub mod pre_validation;
 pub use batch_verification::BatchSignatureVerifier;
 pub use dos_protection::DosProtection;
 pub use fuzz_testing::FuzzTester;
-pub use pre_validation::TransactionPreValidator;
 pub use fuzz_testing::SpamDetector;
+pub use pre_validation::TransactionPreValidator;

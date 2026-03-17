@@ -1,9 +1,9 @@
-use rocksdb::{DB, Options, ColumnFamilyDescriptor};
-use std::sync::Arc;
-use serde::{Serialize, Deserialize};
 use crate::state::state_manager::StateManager;
 use crate::storage::block_store::BlockStore;
-use tracing::{info, warn, error, debug};
+use rocksdb::{ColumnFamilyDescriptor, Options, DB};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use tracing::info;
 
 /// Column family names for pruning database
 const STATE_SNAPSHOTS_CF: &str = "state_snapshots";
@@ -105,7 +105,11 @@ impl RollingWindowPruner {
 
     /// Perform pruning operation if needed
     /// Returns the number of blocks pruned
-    pub fn maybe_prune(&self, current_height: u64, state: &mut StateManager) -> Result<u64, String> {
+    pub fn maybe_prune(
+        &self,
+        current_height: u64,
+        state: &mut StateManager,
+    ) -> Result<u64, String> {
         if !self.should_prune(current_height) {
             return Ok(0);
         }
@@ -126,15 +130,20 @@ impl RollingWindowPruner {
         }
 
         // Get blocks to prune
-        let blocks_to_prune = self.block_store
+        let blocks_to_prune = self
+            .block_store
             .get_blocks_by_height_range(metadata.last_pruned_height + 1, prune_up_to)?;
 
         if blocks_to_prune.is_empty() {
             return Ok(0);
         }
 
-        info!("Pruning {} blocks from height {} to {}",
-              blocks_to_prune.len(), metadata.last_pruned_height + 1, prune_up_to);
+        info!(
+            "Pruning {} blocks from height {} to {}",
+            blocks_to_prune.len(),
+            metadata.last_pruned_height + 1,
+            prune_up_to
+        );
 
         // Calculate total size being pruned
         let mut total_size_pruned = 0u64;
@@ -163,14 +172,21 @@ impl RollingWindowPruner {
         // Compact database after pruning
         self.block_store.compact()?;
 
-        info!("Pruning completed: {} blocks removed, {} bytes freed",
-              blocks_to_prune.len(), total_size_pruned);
+        info!(
+            "Pruning completed: {} blocks removed, {} bytes freed",
+            blocks_to_prune.len(),
+            total_size_pruned
+        );
 
         Ok(blocks_to_prune.len() as u64)
     }
 
     /// Take state snapshot if needed based on snapshot interval
-    fn take_snapshot_if_needed(&self, current_height: u64, state: &mut StateManager) -> Result<(), String> {
+    fn take_snapshot_if_needed(
+        &self,
+        current_height: u64,
+        state: &mut StateManager,
+    ) -> Result<(), String> {
         let metadata = self.get_metadata()?;
 
         if current_height - metadata.last_snapshot_height >= self.snapshot_interval {
@@ -204,10 +220,13 @@ impl RollingWindowPruner {
         let snapshot_data = bincode::serialize(&snapshot)
             .map_err(|e| format!("Failed to serialize snapshot: {}", e))?;
 
-        let snapshots_cf = self.db.cf_handle(STATE_SNAPSHOTS_CF)
+        let snapshots_cf = self
+            .db
+            .cf_handle(STATE_SNAPSHOTS_CF)
             .ok_or("State snapshots column family not found")?;
 
-        self.db.put_cf(&snapshots_cf, snapshot_key.as_bytes(), &snapshot_data)
+        self.db
+            .put_cf(&snapshots_cf, snapshot_key.as_bytes(), &snapshot_data)
             .map_err(|e| format!("Failed to save snapshot: {}", e))?;
 
         // Update metadata
@@ -216,15 +235,22 @@ impl RollingWindowPruner {
         metadata.snapshot_count += 1;
         self.save_metadata(&metadata)?;
 
-        info!("State snapshot taken at height {}: root={}, supply={}, accounts={}",
-              height, hex::encode(&state_root[..8]), total_supply, active_accounts);
+        info!(
+            "State snapshot taken at height {}: root={}, supply={}, accounts={}",
+            height,
+            hex::encode(&state_root[..8]),
+            total_supply,
+            active_accounts
+        );
 
         Ok(())
     }
 
     /// Get state snapshot by height
     pub fn get_state_snapshot(&self, height: u64) -> Result<Option<StateSnapshot>, String> {
-        let snapshots_cf = self.db.cf_handle(STATE_SNAPSHOTS_CF)
+        let snapshots_cf = self
+            .db
+            .cf_handle(STATE_SNAPSHOTS_CF)
             .ok_or("State snapshots column family not found")?;
 
         let snapshot_key = format!("snapshot_{:010}", height);
@@ -251,7 +277,9 @@ impl RollingWindowPruner {
 
     /// Get pruning metadata
     pub fn get_metadata(&self) -> Result<PruningMetadata, String> {
-        let meta_cf = self.db.cf_handle(PRUNING_METADATA_CF)
+        let meta_cf = self
+            .db
+            .cf_handle(PRUNING_METADATA_CF)
             .ok_or("Pruning metadata column family not found")?;
 
         match self.db.get_cf(&meta_cf, b"metadata") {
@@ -276,13 +304,16 @@ impl RollingWindowPruner {
 
     /// Save pruning metadata
     fn save_metadata(&self, metadata: &PruningMetadata) -> Result<(), String> {
-        let meta_cf = self.db.cf_handle(PRUNING_METADATA_CF)
+        let meta_cf = self
+            .db
+            .cf_handle(PRUNING_METADATA_CF)
             .ok_or("Pruning metadata column family not found")?;
 
         let metadata_data = bincode::serialize(metadata)
             .map_err(|e| format!("Failed to serialize metadata: {}", e))?;
 
-        self.db.put_cf(&meta_cf, b"metadata", &metadata_data)
+        self.db
+            .put_cf(&meta_cf, b"metadata", &metadata_data)
             .map_err(|e| format!("Failed to save metadata: {}", e))?;
 
         Ok(())
@@ -308,14 +339,20 @@ impl RollingWindowPruner {
 
     /// Force compaction of pruning database
     pub fn compact(&self) -> Result<(), String> {
-        let snapshots_cf = self.db.cf_handle(STATE_SNAPSHOTS_CF)
+        let snapshots_cf = self
+            .db
+            .cf_handle(STATE_SNAPSHOTS_CF)
             .ok_or("State snapshots column family not found")?;
-        let meta_cf = self.db.cf_handle(PRUNING_METADATA_CF)
+        let meta_cf = self
+            .db
+            .cf_handle(PRUNING_METADATA_CF)
             .ok_or("Pruning metadata column family not found")?;
 
         // Compact all column families
-        self.db.compact_range_cf(&snapshots_cf, None::<&[u8]>, None::<&[u8]>);
-        self.db.compact_range_cf(&meta_cf, None::<&[u8]>, None::<&[u8]>);
+        self.db
+            .compact_range_cf(&snapshots_cf, None::<&[u8]>, None::<&[u8]>);
+        self.db
+            .compact_range_cf(&meta_cf, None::<&[u8]>, None::<&[u8]>);
 
         info!("Pruning database compaction completed");
         Ok(())
@@ -339,8 +376,8 @@ pub struct PruningStats {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tempfile::tempdir;
     use crate::storage::block_store::BlockStore;
+    use tempfile::tempdir;
 
     #[test]
     fn test_pruner_basic() {
@@ -355,7 +392,8 @@ mod tests {
             100_000,
             10_000,
             200_000,
-        ).unwrap();
+        )
+        .unwrap();
 
         let mut state = StateManager::new();
 
@@ -381,7 +419,8 @@ mod tests {
             100_000,
             10_000,
             200_000,
-        ).unwrap();
+        )
+        .unwrap();
 
         let mut state = StateManager::new();
 

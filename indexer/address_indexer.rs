@@ -106,6 +106,24 @@ impl AddressIndexer {
         }
     }
 
+    /// Collect address info entries while filtering out metadata keys
+    fn collect_address_infos(&self) -> Result<Vec<AddressInfo>, SdkError> {
+        let mut addresses = Vec::new();
+        let iter = self.db.iterator(IteratorMode::Start);
+        for item in iter {
+            let (key, value) = item
+                .map_err(|e| SdkError::TransactionError(format!("Iterator error: {}", e)))?;
+
+            let key_str = String::from_utf8_lossy(&key);
+            if key_str.starts_with("addr:") && !key_str.contains("_tx_count") {
+                let info: AddressInfo = serde_json::from_slice(&value)
+                    .map_err(|e| SdkError::SerializationError(e.to_string()))?;
+                addresses.push(info);
+            }
+        }
+        Ok(addresses)
+    }
+
     /// Update address balance
     pub fn update_balance(&self, address: &Address, balance: &str) -> Result<(), SdkError> {
         if let Some(mut info) = self.get_address_info(address)? {
@@ -124,26 +142,7 @@ impl AddressIndexer {
 
     /// Get addresses with highest transaction counts
     pub fn get_top_addresses_by_transactions(&self, limit: usize) -> Result<Vec<AddressInfo>, SdkError> {
-        let mut addresses = Vec::new();
-
-        // This is a simplified implementation - in practice, you'd want a more efficient way
-        // to query top addresses, perhaps using a separate sorted index
-        let iter = self.db.iterator(IteratorMode::Start);
-        for item in iter {
-            let (key, value) = item
-                .map_err(|e| SdkError::TransactionError(format!("Iterator error: {}", e)))?;
-
-            let key_str = String::from_utf8_lossy(&key);
-            if key_str.starts_with("addr:") && !key_str.contains("_tx_count") {
-                let info: AddressInfo = serde_json::from_slice(&value)
-                    .map_err(|e| SdkError::SerializationError(e.to_string()))?;
-                addresses.push(info);
-
-                if addresses.len() >= limit {
-                    break;
-                }
-            }
-        }
+        let mut addresses = self.collect_address_infos()?;
 
         // Sort by transaction count (descending)
         addresses.sort_by(|a, b| b.transaction_count.cmp(&a.transaction_count));
@@ -153,24 +152,7 @@ impl AddressIndexer {
 
     /// Get recently active addresses
     pub fn get_recent_addresses(&self, limit: usize) -> Result<Vec<AddressInfo>, SdkError> {
-        let mut addresses = Vec::new();
-
-        let iter = self.db.iterator(IteratorMode::Start);
-        for item in iter {
-            let (key, value) = item
-                .map_err(|e| SdkError::TransactionError(format!("Iterator error: {}", e)))?;
-
-            let key_str = String::from_utf8_lossy(&key);
-            if key_str.starts_with("addr:") && !key_str.contains("_tx_count") {
-                let info: AddressInfo = serde_json::from_slice(&value)
-                    .map_err(|e| SdkError::SerializationError(e.to_string()))?;
-                addresses.push(info);
-
-                if addresses.len() >= limit {
-                    break;
-                }
-            }
-        }
+        let mut addresses = self.collect_address_infos()?;
 
         // Sort by last seen (descending)
         addresses.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));

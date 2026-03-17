@@ -1,10 +1,10 @@
-use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
-use parking_lot::RwLock;
+use super::blue_set::BlueSet;
+use super::dag_traversal::DAGTraversal;
 use crate::core::BlockHash;
 use crate::dag::BlockDAG;
-use super::dag_traversal::DAGTraversal;
-use super::blue_set::BlueSet;
+use parking_lot::RwLock;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// GHOSTDAG Consensus Engine
 /// Generates deterministic ordering of blocks using GHOSTDAG algorithm
@@ -111,7 +111,7 @@ impl GHOSTDAGEngine {
     /// Select best parent from a list of candidate parents using blue score and deterministic tie-breakers.
     pub fn select_parent_from_parents(
         &mut self,
-        dag: &BlockDAG,
+        _dag: &BlockDAG,
         parents: &[BlockHash],
     ) -> Result<BlockHash, String> {
         if parents.is_empty() {
@@ -135,7 +135,7 @@ impl GHOSTDAGEngine {
     /// Calculate blue score for a block that is not yet inserted into the DAG.
     fn calculate_blue_score_for_new_block(
         &mut self,
-        dag: &BlockDAG,
+        _dag: &BlockDAG,
         block: &crate::Block,
     ) -> Result<u64, String> {
         // Basic heuristic: blue score = max parent blue score + 1
@@ -151,7 +151,7 @@ impl GHOSTDAGEngine {
     /// Blue score = number of blue ancestors + 1
     pub fn calculate_blue_score(&mut self, hash: &BlockHash) -> Result<u64, String> {
         let dag = self.dag.as_ref().ok_or("DAG not attached")?;
-        
+
         // Check cache first
         if let Some(cached_score) = self.blue_score_cache.get(hash) {
             return Ok(*cached_score);
@@ -313,12 +313,19 @@ impl GHOSTDAGEngine {
         for (index, block_hash) in ordering.iter().enumerate() {
             // Check block exists
             if !dag.get_block(block_hash).is_some() {
-                return Err(format!("Block {} not found in DAG", hex::encode(block_hash)));
+                return Err(format!(
+                    "Block {} not found in DAG",
+                    hex::encode(block_hash)
+                ));
             }
 
             // Check no duplicates
             if seen.contains(block_hash) {
-                return Err(format!("Duplicate block {} at position {}", hex::encode(block_hash), index));
+                return Err(format!(
+                    "Duplicate block {} at position {}",
+                    hex::encode(block_hash),
+                    index
+                ));
             }
             seen.insert(block_hash.clone());
 
@@ -329,14 +336,16 @@ impl GHOSTDAGEngine {
                 if parent_pos.is_none() {
                     return Err(format!(
                         "Parent {} of block {} not in ordering",
-                        hex::encode(parent), hex::encode(block_hash)
+                        hex::encode(parent),
+                        hex::encode(block_hash)
                     ));
                 }
 
                 if parent_pos.unwrap() >= index {
                     return Err(format!(
                         "Parent {} appears after child {} in ordering",
-                        hex::encode(parent), hex::encode(block_hash)
+                        hex::encode(parent),
+                        hex::encode(block_hash)
                     ));
                 }
             }
@@ -533,15 +542,23 @@ impl GhostDagManager {
         }
 
         // Check merge depth
-        let merge_depth = self.compute_merge_depth(&block.header.parent_hashes).await?;
+        let merge_depth = self
+            .compute_merge_depth(&block.header.parent_hashes)
+            .await?;
         if merge_depth > self.config.max_merge_depth {
-            return Err(format!("Merge depth {} exceeds max {}", merge_depth, self.config.max_merge_depth));
+            return Err(format!(
+                "Merge depth {} exceeds max {}",
+                merge_depth, self.config.max_merge_depth
+            ));
         }
 
         // Check DAG density
         let density = self.compute_dag_density().await?;
         if density > self.config.max_dag_density {
-            return Err(format!("DAG density {} exceeds max {}", density, self.config.max_dag_density));
+            return Err(format!(
+                "DAG density {} exceeds max {}",
+                density, self.config.max_dag_density
+            ));
         }
 
         Ok(())
@@ -555,7 +572,7 @@ impl GhostDagManager {
 
         let mut max_depth = 0;
         for i in 0..parents.len() {
-            for j in (i+1)..parents.len() {
+            for j in (i + 1)..parents.len() {
                 let merge_set = match self.compute_merge_set(&parents[i], &parents[j]).await {
                     GhostDagResult::Ok(set) => set,
                     GhostDagResult::Err(e) => return Err(e),
@@ -578,7 +595,10 @@ impl GhostDagManager {
         let tips = dag.get_tips();
         let mut total_edges = 0;
         for tip in tips {
-            let parents = dag.get_block(&tip).map(|b| b.header.parent_hashes.len()).unwrap_or(0);
+            let parents = dag
+                .get_block(&tip)
+                .map(|b| b.header.parent_hashes.len())
+                .unwrap_or(0);
             total_edges += parents;
         }
 
@@ -601,7 +621,10 @@ impl GhostDagManager {
     }
 
     /// Select blue set for a block
-    pub async fn select_blue_set(&self, block_hash: &BlockHash) -> GhostDagResult<HashSet<BlockHash>> {
+    pub async fn select_blue_set(
+        &self,
+        block_hash: &BlockHash,
+    ) -> GhostDagResult<HashSet<BlockHash>> {
         let dag = self.dag.read();
         let blue_set = BlueSet::new(self.config.k);
         let blue_blocks = blue_set.build_blue_set(&dag, block_hash);
@@ -646,8 +669,16 @@ impl GhostDagManager {
     }
 
     /// Compute merge set between two blocks
-    pub async fn compute_merge_set(&self, block_a: &BlockHash, block_b: &BlockHash) -> GhostDagResult<HashSet<BlockHash>> {
-        let key = if block_a < block_b { (*block_a, *block_b) } else { (*block_b, *block_a) };
+    pub async fn compute_merge_set(
+        &self,
+        block_a: &BlockHash,
+        block_b: &BlockHash,
+    ) -> GhostDagResult<HashSet<BlockHash>> {
+        let key = if block_a < block_b {
+            (*block_a, *block_b)
+        } else {
+            (*block_b, *block_a)
+        };
 
         // Check cache
         {
@@ -657,7 +688,7 @@ impl GhostDagManager {
             }
         }
 
-        let dag = self.dag.read();
+        let _dag = self.dag.read();
         let past_a = match self.get_past_set(block_a).await {
             GhostDagResult::Ok(set) => set,
             GhostDagResult::Err(e) => return GhostDagResult::Err(e),
@@ -701,7 +732,10 @@ impl GhostDagManager {
     }
 
     /// Compute virtual selected parent from tips
-    pub async fn compute_virtual_selected_parent(&self, tips: &[BlockHash]) -> GhostDagResult<BlockHash> {
+    pub async fn compute_virtual_selected_parent(
+        &self,
+        tips: &[BlockHash],
+    ) -> GhostDagResult<BlockHash> {
         if tips.is_empty() {
             return GhostDagResult::Err("No tips provided".to_string());
         }
@@ -779,7 +813,9 @@ impl GhostDagManager {
         // Check for selfish mining (sudden blue score jump)
         let parents = {
             let dag = self.dag.read();
-            dag.get_block(block_hash).map(|b| b.header.parent_hashes.clone()).unwrap_or_default()
+            dag.get_block(block_hash)
+                .map(|b| b.header.parent_hashes.clone())
+                .unwrap_or_default()
         };
 
         for parent in parents {
@@ -787,7 +823,8 @@ impl GhostDagManager {
                 GhostDagResult::Ok(score) => score,
                 GhostDagResult::Err(e) => return Err(e),
             };
-            if blue_score > parent_score + 10 { // Arbitrary threshold
+            if blue_score > parent_score + 10 {
+                // Arbitrary threshold
                 return Err("Detected selfish mining attack".to_string());
             }
         }
@@ -805,7 +842,8 @@ impl GhostDagManager {
             GhostDagResult::Ok(set) => set,
             GhostDagResult::Err(e) => return Err(e),
         };
-        if merge_set.len() < 5 { // Arbitrary threshold
+        if merge_set.len() < 5 {
+            // Arbitrary threshold
             return Err("Detected parasite chain attack".to_string());
         }
 
@@ -876,7 +914,16 @@ mod tests {
         }
         let amount = 100 + seed_bytes.len() as u64;
         let tx = Transaction::new(from, to, amount, 0, 21000, 1);
-        crate::Block::new(parents, 1000 + hash_seed.len() as u64, vec![tx], 42, 0, 0, [0;20], [0;32])
+        crate::Block::new(
+            parents,
+            1000 + hash_seed.len() as u64,
+            vec![tx],
+            42,
+            0,
+            0,
+            [0; 20],
+            [0; 32],
+        )
     }
 
     #[test]
@@ -926,10 +973,7 @@ mod tests {
         // Create parents from genesis
         let parent1 = create_test_block("parent1", vec![genesis_hash.clone()]);
         let parent2 = create_test_block("parent2", vec![genesis_hash.clone()]);
-        let child = create_test_block(
-            "child",
-            vec![parent1.hash.clone(), parent2.hash.clone()],
-        );
+        let child = create_test_block("child", vec![parent1.hash.clone(), parent2.hash.clone()]);
 
         dag.insert_block(parent1.clone()).unwrap();
         dag.insert_block(parent2.clone()).unwrap();

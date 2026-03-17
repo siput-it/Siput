@@ -1,16 +1,15 @@
-use clap::{Parser, Subcommand};
-use std::sync::Arc;
-use parking_lot::RwLock;
+use crate::core::Transaction;
 use crate::node::NodeRuntime;
 use crate::wallet::wallet::Wallet;
-use crate::core::Transaction;
-use crate::network::p2p_node::P2PNode;
+use clap::{Parser, Subcommand};
+use parking_lot::RwLock;
 use reqwest::Client;
+use std::sync::Arc;
 
-/// Cytah-Speed Blockchain CLI
+/// Siput Blockchain CLI
 #[derive(Parser)]
-#[command(name = "cyt")]
-#[command(about = "Cytah-Speed blockchain node and wallet CLI")]
+#[command(name = "spt")]
+#[command(about = "Siput blockchain node and wallet CLI")]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Commands,
@@ -137,8 +136,12 @@ impl CliHandler {
     }
 
     /// Handle node start command
-    pub async fn handle_node_start(&self, listen_addr: &str, rpc_addr: &str) -> Result<(), Box<dyn std::error::Error>> {
-        println!("Starting Cytah-Speed node...");
+    pub async fn handle_node_start(
+        &self,
+        listen_addr: &str,
+        rpc_addr: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        println!("Starting Siput node...");
         println!("P2P listen address: {}", listen_addr);
         println!("RPC server address: {}", rpc_addr);
 
@@ -147,26 +150,26 @@ impl CliHandler {
         let node_arc = Arc::new(RwLock::new(Some(node)));
 
         // Start RPC server in background
-        let rpc_node = node_arc.clone();
-        let rpc_addr = rpc_addr.to_string(); // Convert to owned String for 'static lifetime
-        // TODO: Fix Send issue
-        // tokio::spawn(async move {
-        //     // Extract node data while holding read guard, then drop the guard
-        //     let (dag, mempool, state_manager) = {
-        //         let read_guard = rpc_node.read();
-        //         if let Some(node) = read_guard.as_ref() {
-        //             (
-        //                 node.blockdag.clone(),
-        //                 node.mempool.clone(),
-        //                 node.state_manager.clone(),
-        //             )
-        //         } else {
-        //             return; // If node is None, exit early
-        //         }
-        //     }; // Drop read guard here
-        //     
-        //     // Note: P2P node not implemented yet
-        //     let p2p_node: Option<Arc<tokio::sync::RwLock<P2PNode>>> = None;
+        let _rpc_node = node_arc.clone();
+        let _rpc_addr = rpc_addr.to_string(); // Convert to owned String for 'static lifetime
+                                             // TODO: Fix Send issue
+                                             // tokio::spawn(async move {
+                                             //     // Extract node data while holding read guard, then drop the guard
+                                             //     let (dag, mempool, state_manager) = {
+                                             //         let read_guard = rpc_node.read();
+                                             //         if let Some(node) = read_guard.as_ref() {
+                                             //             (
+                                             //                 node.blockdag.clone(),
+                                             //                 node.mempool.clone(),
+                                             //                 node.state_manager.clone(),
+                                             //             )
+                                             //         } else {
+                                             //             return; // If node is None, exit early
+                                             //         }
+                                             //     }; // Drop read guard here
+                                             //
+                                             //     // Note: P2P node not implemented yet
+                                             //     let p2p_node: Option<Arc<tokio::sync::RwLock<P2PNode>>> = None;
 
         //     if let Err(e) = crate::rpc::server::start_server(
         //         &rpc_addr,
@@ -188,7 +191,10 @@ impl CliHandler {
     }
 
     /// Handle wallet create command
-    pub async fn handle_wallet_create(&self, output: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
+    pub async fn handle_wallet_create(
+        &self,
+        output: Option<&str>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         println!("Creating new wallet...");
         let wallet = Wallet::new();
 
@@ -199,7 +205,10 @@ impl CliHandler {
             wallet.save_to_file(path)?;
             println!("Wallet saved to: {}", path);
         } else {
-            println!("Private Key: {}", hex::encode(wallet.private_key.secret_bytes()));
+            println!(
+                "Private Key: {}",
+                hex::encode(wallet.private_key.secret_bytes())
+            );
             println!("⚠️  WARNING: Save this private key securely!");
         }
 
@@ -207,14 +216,18 @@ impl CliHandler {
     }
 
     /// Handle wallet balance command
-    pub async fn handle_wallet_balance(&self, address: &str, rpc_url: &str) -> Result<(), Box<dyn std::error::Error>> {
+    pub async fn handle_wallet_balance(
+        &self,
+        address: &str,
+        rpc_url: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let url = format!("{}/balance/{}", rpc_url, address);
         let response = self.client.get(&url).send().await?;
 
         if response.status().is_success() {
             let balance: serde_json::Value = response.json().await?;
             println!("Address: {}", address);
-            println!("Balance: {} cyt", balance["balance"]);
+            println!("Balance: {} spt", balance["balance"]);
             println!("Nonce: {}", balance["nonce"]);
         } else {
             println!("Error: Failed to get balance");
@@ -224,13 +237,19 @@ impl CliHandler {
     }
 
     /// Handle transaction send command
-    pub async fn handle_tx_send(&self, wallet_path: &str, to: &str, amount: u64, rpc_url: &str) -> Result<(), Box<dyn std::error::Error>> {
+    pub async fn handle_tx_send(
+        &self,
+        wallet_path: &str,
+        to: &str,
+        amount: u64,
+        rpc_url: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         // Load wallet
         let wallet = Wallet::load_from_file(wallet_path)?;
 
-        // Parse recipient address (expect cyt... format)
-        if !to.starts_with("cyt") {
-            return Err("Invalid address format. Must start with 'cyt'".into());
+        // Parse recipient address (expect spt... format)
+        if !to.starts_with("spt") {
+            return Err("Invalid address format. Must start with 'spt'".into());
         }
         let addr_bytes = hex::decode(&to[3..])?;
         if addr_bytes.len() != 20 {
@@ -269,10 +288,7 @@ impl CliHandler {
             "transaction": tx
         });
 
-        let response = self.client.post(&url)
-            .json(&request)
-            .send()
-            .await?;
+        let response = self.client.post(&url).json(&request).send().await?;
 
         if response.status().is_success() {
             let result: serde_json::Value = response.json().await?;
@@ -287,7 +303,12 @@ impl CliHandler {
     }
 
     /// Handle contract deploy command
-    pub async fn handle_contract_deploy(&self, wasm_path: &str, wallet_path: Option<&str>, rpc_url: &str) -> Result<(), Box<dyn std::error::Error>> {
+    pub async fn handle_contract_deploy(
+        &self,
+        wasm_path: &str,
+        wallet_path: Option<&str>,
+        rpc_url: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         // Wallet is required for deployment; load it if provided
         let wallet = match wallet_path {
             Some(path) => Wallet::load_from_file(path)?,
@@ -320,10 +341,7 @@ impl CliHandler {
             "init_args": null
         });
 
-        let response = self.client.post(&url)
-            .json(&request)
-            .send()
-            .await?;
+        let response = self.client.post(&url).json(&request).send().await?;
 
         if response.status().is_success() {
             let result: serde_json::Value = response.json().await?;
@@ -338,7 +356,14 @@ impl CliHandler {
     }
 
     /// Handle contract call command
-    pub async fn handle_contract_call(&self, contract: &str, method: &str, args: Option<&str>, wallet_path: Option<&str>, rpc_url: &str) -> Result<(), Box<dyn std::error::Error>> {
+    pub async fn handle_contract_call(
+        &self,
+        contract: &str,
+        method: &str,
+        args: Option<&str>,
+        wallet_path: Option<&str>,
+        rpc_url: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let wallet = match wallet_path {
             Some(path) => Wallet::load_from_file(path)?,
             None => return Err("Wallet path required for contract operations".into()),
@@ -365,10 +390,7 @@ impl CliHandler {
             "args": args
         });
 
-        let response = self.client.post(&url)
-            .json(&request)
-            .send()
-            .await?;
+        let response = self.client.post(&url).json(&request).send().await?;
 
         if response.status().is_success() {
             let result: serde_json::Value = response.json().await?;

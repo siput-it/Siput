@@ -1,12 +1,12 @@
+use crate::core::{Block, BlockHash};
+use crate::mempool::TxDagMempool;
+use crate::state::state_manager::StateManager;
+use parking_lot::RwLock;
+use rocksdb::{ColumnFamilyDescriptor, IteratorMode, Options, WriteBatch, DB};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
-use parking_lot::RwLock;
-use rocksdb::{DB, ColumnFamilyDescriptor, Options, WriteBatch, IteratorMode};
-use serde::{Serialize, Deserialize};
-use crate::core::{Block, BlockHash};
-use crate::state::state_manager::StateManager;
-use crate::mempool::TxDagMempool;
-use tracing::{info, warn, error, debug};
+use tracing::{debug, info};
 
 /// Column family names for RocksDB
 const BLOCKS_CF: &str = "blocks";
@@ -45,17 +45,20 @@ impl BlockStore {
     /// This helper panics on failure; callers that need error handling should
     /// use `new_with_path`.
     pub fn new() -> Self {
-        // Detect test execution via `RUST_TEST_THREADS` which is set by the test harness.
-        let default_path = if std::env::var("RUST_TEST_THREADS").is_ok() {
-            // `ThreadId::as_u64` is unstable; use the Debug string representation instead.
+        // Use isolated paths for testing to avoid RocksDB lock conflicts
+        // between simultaneously running tests and reused default data path.
+        let default_path = if cfg!(test) || std::env::var("RUST_TEST_THREADS").is_ok() {
             let thread_id = format!("{:?}", std::thread::current().id());
-            format!("./data/block_store_test_{}_{}", std::process::id(), thread_id)
+            format!(
+                "./target/test_data/block_store_test_{}_{}",
+                std::process::id(),
+                thread_id
+            )
         } else {
             "./data/block_store".to_string()
         };
 
-        Self::new_with_path(&default_path)
-            .expect("Failed to create default BlockStore")
+        Self::new_with_path(&default_path).expect("Failed to create default BlockStore")
     }
 
     /// Create a new block store with an explicit path.
@@ -108,8 +111,8 @@ impl BlockStore {
     /// Insert block into persistent storage
     pub fn insert_block(&self, block: Block) -> Result<(), String> {
         let block_hash = block.hash;
-        let block_data = bincode::serialize(&block)
-            .map_err(|e| format!("Failed to serialize block: {}", e))?;
+        let block_data =
+            bincode::serialize(&block).map_err(|e| format!("Failed to serialize block: {}", e))?;
 
         let metadata = BlockMetadata {
             height: block.height,
@@ -126,17 +129,23 @@ impl BlockStore {
         let mut batch = WriteBatch::default();
 
         // Store block
-        let blocks_cf = self.db.cf_handle(BLOCKS_CF)
+        let blocks_cf = self
+            .db
+            .cf_handle(BLOCKS_CF)
             .ok_or("Blocks column family not found")?;
         batch.put_cf(&blocks_cf, &block_hash, &block_data);
 
         // Store metadata
-        let meta_cf = self.db.cf_handle(METADATA_CF)
+        let meta_cf = self
+            .db
+            .cf_handle(METADATA_CF)
             .ok_or("Metadata column family not found")?;
         batch.put_cf(&meta_cf, metadata_key.as_bytes(), &metadata_data);
 
         // Store individual transactions
-        let tx_cf = self.db.cf_handle(TRANSACTIONS_CF)
+        let tx_cf = self
+            .db
+            .cf_handle(TRANSACTIONS_CF)
             .ok_or("Transactions column family not found")?;
         for tx in &block.transactions {
             let tx_hash = tx.hash();
@@ -146,13 +155,18 @@ impl BlockStore {
         }
 
         // Execute batch
-        self.db.write(batch)
+        self.db
+            .write(batch)
             .map_err(|e| format!("Failed to write block: {}", e))?;
 
         // Add to cache
         self.add_to_cache(block_hash, block);
 
-        debug!("Stored block {} with {} transactions", hex::encode(&block_hash[..8]), metadata.transaction_count);
+        debug!(
+            "Stored block {} with {} transactions",
+            hex::encode(&block_hash[..8]),
+            metadata.transaction_count
+        );
         Ok(())
     }
 
@@ -204,7 +218,9 @@ impl BlockStore {
 
     /// Get block metadata
     pub fn get_block_metadata(&self, hash: &BlockHash) -> Result<Option<BlockMetadata>, String> {
-        let meta_cf = self.db.cf_handle(METADATA_CF)
+        let meta_cf = self
+            .db
+            .cf_handle(METADATA_CF)
             .ok_or("Metadata column family not found")?;
 
         let metadata_key = format!("meta_{}", hex::encode(hash));
@@ -222,7 +238,9 @@ impl BlockStore {
 
     /// Get all block hashes (for iteration)
     pub fn get_all_block_hashes(&self) -> Result<Vec<BlockHash>, String> {
-        let blocks_cf = self.db.cf_handle(BLOCKS_CF)
+        let blocks_cf = self
+            .db
+            .cf_handle(BLOCKS_CF)
             .ok_or("Blocks column family not found")?;
 
         let mut hashes = Vec::new();
@@ -268,7 +286,11 @@ impl BlockStore {
     }
 
     /// Get blocks by height range (for pruning)
-    pub fn get_blocks_by_height_range(&self, start_height: u64, end_height: u64) -> Result<Vec<Block>, String> {
+    pub fn get_blocks_by_height_range(
+        &self,
+        start_height: u64,
+        end_height: u64,
+    ) -> Result<Vec<Block>, String> {
         let all_hashes = self.get_all_block_hashes()?;
         let mut blocks = Vec::new();
 
@@ -295,11 +317,17 @@ impl BlockStore {
         self.remove_from_cache(hash);
 
         // Remove from database
-        let blocks_cf = self.db.cf_handle(BLOCKS_CF)
+        let blocks_cf = self
+            .db
+            .cf_handle(BLOCKS_CF)
             .ok_or("Blocks column family not found")?;
-        let meta_cf = self.db.cf_handle(METADATA_CF)
+        let meta_cf = self
+            .db
+            .cf_handle(METADATA_CF)
             .ok_or("Metadata column family not found")?;
-        let tx_cf = self.db.cf_handle(TRANSACTIONS_CF)
+        let tx_cf = self
+            .db
+            .cf_handle(TRANSACTIONS_CF)
             .ok_or("Transactions column family not found")?;
 
         batch.delete_cf(&blocks_cf, hash);
@@ -315,7 +343,8 @@ impl BlockStore {
             }
         }
 
-        self.db.write(batch)
+        self.db
+            .write(batch)
             .map_err(|e| format!("Failed to delete block: {}", e))?;
 
         debug!("Deleted block {}", hex::encode(&hash[..8]));
@@ -390,7 +419,9 @@ impl BlockStore {
 
     /// Get database statistics
     pub fn get_stats(&self) -> Result<StorageStats, String> {
-        let blocks_cf = self.db.cf_handle(BLOCKS_CF)
+        let blocks_cf = self
+            .db
+            .cf_handle(BLOCKS_CF)
             .ok_or("Blocks column family not found")?;
 
         let mut block_count = 0;
@@ -417,17 +448,26 @@ impl BlockStore {
 
     /// Compact database for optimization
     pub fn compact(&self) -> Result<(), String> {
-        let blocks_cf = self.db.cf_handle(BLOCKS_CF)
+        let blocks_cf = self
+            .db
+            .cf_handle(BLOCKS_CF)
             .ok_or("Blocks column family not found")?;
-        let meta_cf = self.db.cf_handle(METADATA_CF)
+        let meta_cf = self
+            .db
+            .cf_handle(METADATA_CF)
             .ok_or("Metadata column family not found")?;
-        let tx_cf = self.db.cf_handle(TRANSACTIONS_CF)
+        let tx_cf = self
+            .db
+            .cf_handle(TRANSACTIONS_CF)
             .ok_or("Transactions column family not found")?;
 
         // Compact all column families
-        self.db.compact_range_cf(&blocks_cf, None::<&[u8]>, None::<&[u8]>);
-        self.db.compact_range_cf(&meta_cf, None::<&[u8]>, None::<&[u8]>);
-        self.db.compact_range_cf(&tx_cf, None::<&[u8]>, None::<&[u8]>);
+        self.db
+            .compact_range_cf(&blocks_cf, None::<&[u8]>, None::<&[u8]>);
+        self.db
+            .compact_range_cf(&meta_cf, None::<&[u8]>, None::<&[u8]>);
+        self.db
+            .compact_range_cf(&tx_cf, None::<&[u8]>, None::<&[u8]>);
 
         info!("Database compaction completed");
         Ok(())
@@ -533,12 +573,21 @@ mod block_store_tests {
         }
         let amount = 100 + seed_bytes.len() as u64;
         let tx = Transaction::new(from, to, amount, 0, 21000, 1);
-        Block::new(parents, 1000 + hash_seed.len() as u64, vec![tx], 42, 0, 0, [0;20], [0;32])
+        Block::new(
+            parents,
+            1000 + hash_seed.len() as u64,
+            vec![tx],
+            42,
+            0,
+            0,
+            [0; 20],
+            [0; 32],
+        )
     }
 
     #[test]
     fn test_insert_and_retrieve_block() {
-        let mut store = BlockStore::new();
+        let store = BlockStore::new();
         let block = create_test_block("test1", vec![]);
 
         let result = store.insert_block(block.clone());
@@ -548,7 +597,7 @@ mod block_store_tests {
 
     #[test]
     fn test_duplicate_block_rejection() {
-        let mut store = BlockStore::new();
+        let store = BlockStore::new();
         let block = create_test_block("test1", vec![]);
 
         store.insert_block(block.clone()).unwrap();
@@ -558,7 +607,7 @@ mod block_store_tests {
 
     #[test]
     fn test_block_exists() {
-        let mut store = BlockStore::new();
+        let store = BlockStore::new();
         let block = create_test_block("test1", vec![]);
         let hash = block.hash.clone();
 
@@ -569,7 +618,7 @@ mod block_store_tests {
 
     #[test]
     fn test_get_all_blocks() {
-        let mut store = BlockStore::new();
+        let store = BlockStore::new();
         let block1 = create_test_block("test1", vec![]);
         let block2 = create_test_block("test2", vec![block1.hash.clone()]);
 
@@ -582,7 +631,7 @@ mod block_store_tests {
 
     #[test]
     fn test_block_count() {
-        let mut store = BlockStore::new();
+        let store = BlockStore::new();
         assert_eq!(store.block_count(), 0);
 
         let block1 = create_test_block("test1", vec![]);
@@ -596,7 +645,7 @@ mod block_store_tests {
 
     #[test]
     fn test_delete_block() {
-        let mut store = BlockStore::new();
+        let store = BlockStore::new();
         let block = create_test_block("test1", vec![]);
         let hash = block.hash.clone();
 
@@ -609,7 +658,7 @@ mod block_store_tests {
 
     #[test]
     fn test_get_blocks_by_parent() {
-        let mut store = BlockStore::new();
+        let store = BlockStore::new();
         let parent = create_test_block("parent", vec![]);
         let parent_hash = parent.hash.clone();
 
@@ -626,7 +675,7 @@ mod block_store_tests {
 
     #[test]
     fn test_verify_integrity() {
-        let mut store = BlockStore::new();
+        let store = BlockStore::new();
         let block = create_test_block("test1", vec![]);
         store.insert_block(block).unwrap();
 
@@ -635,7 +684,7 @@ mod block_store_tests {
 
     #[test]
     fn test_clear_store() {
-        let mut store = BlockStore::new();
+        let store = BlockStore::new();
         let block = create_test_block("test1", vec![]);
         store.insert_block(block).unwrap();
         assert_eq!(store.block_count(), 1);
@@ -646,26 +695,28 @@ mod block_store_tests {
 
     #[test]
     fn test_rollback_blocks_restores_state_and_mempool() {
-        use crate::state::state_manager::StateManager;
         use crate::mempool::TxDagMempool;
+        use crate::state::state_manager::StateManager;
         use std::sync::Arc;
 
-        let mut store = BlockStore::new();
+        let store = BlockStore::new();
         let mut state = StateManager::new();
         let mempool = TxDagMempool::new(100, Arc::new(parking_lot::Mutex::new(state.clone())), 1);
 
         // build two sequential blocks with one tx each
-        let from = [1u8;20];
-        let to = [2u8;20];
+        let from = [1u8; 20];
+        let to = [2u8; 20];
         let mut tx1 = crate::core::Transaction::new(from, to, 10, 0, 21000, 1);
-        tx1.sign(&secp256k1::SecretKey::from_slice(&[1; 32]).unwrap()).unwrap();
+        tx1.sign(&secp256k1::SecretKey::from_slice(&[1; 32]).unwrap())
+            .unwrap();
         let mut b1 = create_test_block("b1", vec![]);
         b1.transactions = vec![tx1.clone()];
         b1.hash = b1.calculate_hash();
         let h1 = b1.hash;
 
         let mut tx2 = crate::core::Transaction::new(from, to, 20, 1, 21000, 1);
-        tx2.sign(&secp256k1::SecretKey::from_slice(&[1; 32]).unwrap()).unwrap();
+        tx2.sign(&secp256k1::SecretKey::from_slice(&[1; 32]).unwrap())
+            .unwrap();
         let mut b2 = create_test_block("b2", vec![h1]);
         b2.transactions = vec![tx2.clone()];
         b2.hash = b2.calculate_hash();
@@ -675,7 +726,9 @@ mod block_store_tests {
         store.insert_block(b2.clone()).unwrap();
 
         // fund sender so transactions can be applied
-        state.state_tree.update_account(from, crate::state::state_tree::Account::new(100000, 0));
+        state
+            .state_tree
+            .update_account(from, crate::state::state_tree::Account::new(100000, 0));
         // apply both txs to state so it reflects full chain
         state.apply_transaction(&tx1).unwrap();
         state.apply_transaction(&tx2).unwrap();

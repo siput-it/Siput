@@ -1,8 +1,8 @@
+use libp2p::PeerId;
+use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::sync::Arc;
-use parking_lot::RwLock;
-use tokio::time::{Duration, interval};
-use libp2p::PeerId;
+use tokio::time::{interval, Duration};
 
 /// Information about a connected peer
 #[derive(Clone, Debug)]
@@ -107,7 +107,8 @@ impl PeerManager {
     /// Get all connected peers
     pub fn get_connected_peers(&self) -> Vec<PeerId> {
         let peers = self.peers.read();
-        peers.values()
+        peers
+            .values()
             .filter(|p| p.is_connected)
             .map(|p| p.peer_id.clone())
             .collect()
@@ -128,13 +129,12 @@ impl PeerManager {
     /// Get peers with highest DAG heights for sync
     pub fn get_sync_peers(&self, count: usize) -> Vec<PeerId> {
         let peers = self.peers.read();
-        let mut peer_list: Vec<_> = peers.values()
-            .filter(|p| p.is_connected)
-            .collect();
+        let mut peer_list: Vec<_> = peers.values().filter(|p| p.is_connected).collect();
 
         peer_list.sort_by(|a, b| b.dag_height.cmp(&a.dag_height));
 
-        peer_list.into_iter()
+        peer_list
+            .into_iter()
             .take(count)
             .map(|p| p.peer_id.clone())
             .collect()
@@ -191,7 +191,8 @@ impl PeerManager {
     pub async fn reconnect_peers(&self) {
         let disconnected: Vec<_> = {
             let peers = self.peers.read();
-            peers.values()
+            peers
+                .values()
                 .filter(|p| !p.is_connected)
                 .map(|p| p.peer_id.clone())
                 .collect()
@@ -212,7 +213,12 @@ impl PeerManager {
         let mut peers = self.peers.write();
         if let Some(peer) = peers.get_mut(peer_id) {
             peer.score -= points;
-            tracing::warn!("Peer {} penalized {} points, score now {}", peer_id, points, peer.score);
+            tracing::warn!(
+                "Peer {} penalized {} points, score now {}",
+                peer_id,
+                points,
+                peer.score
+            );
             if peer.score <= 0 {
                 peer.is_connected = false;
                 let ban_until = chrono::Utc::now().timestamp() as u64 + 24 * 3600;
@@ -229,7 +235,12 @@ impl PeerManager {
         let mut peers = self.peers.write();
         if let Some(peer) = peers.get_mut(peer_id) {
             peer.score = (peer.score + points).min(100);
-            tracing::info!("Peer {} rewarded {} points, score now {}", peer_id, points, peer.score);
+            tracing::info!(
+                "Peer {} rewarded {} points, score now {}",
+                peer_id,
+                points,
+                peer.score
+            );
         }
     }
 }
@@ -250,21 +261,21 @@ mod tests {
         pm.add_peer(peer.clone(), "addr".to_string()).unwrap();
         let info = pm.get_peer_info(&peer).unwrap();
         assert_eq!(info.score, 100);
-        
+
         pm.penalize_peer(&peer, 50);
         let info2 = pm.get_peer_info(&peer).unwrap();
         assert_eq!(info2.score, 50);
-        
+
         pm.penalize_peer(&peer, 60);
         // should now be banned and disconnected
         let info3 = pm.get_peer_info(&peer).unwrap();
         assert!(info3.score <= 0);
         assert!(!info3.is_connected);
         assert!(pm.bans.read().contains_key(&peer));
-        
+
         // attempt to re-add while banned should fail
         assert!(pm.add_peer(peer.clone(), "addr".to_string()).is_err());
-        
+
         // expire ban manually
         pm.bans.write().insert(peer.clone(), 0);
         let r = pm.add_peer(peer.clone(), "addr".to_string());

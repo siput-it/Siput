@@ -1,6 +1,6 @@
-use std::collections::{HashSet, VecDeque};
 use crate::core::BlockHash;
 use crate::dag::BlockDAG;
+use std::collections::{HashSet, VecDeque};
 
 /// DAG Traversal utilities untuk GHOSTDAG consensus
 #[derive(Clone, Debug)]
@@ -99,11 +99,7 @@ impl DAGTraversal {
     }
 
     /// Get all blocks between two nodes (path from ancestor to descendant)
-    pub fn get_path(
-        dag: &BlockDAG,
-        from: &BlockHash,
-        to: &BlockHash,
-    ) -> Option<Vec<BlockHash>> {
+    pub fn get_path(dag: &BlockDAG, from: &BlockHash, to: &BlockHash) -> Option<Vec<BlockHash>> {
         // Simple BFS to find a path
         let mut queue = VecDeque::new();
         let mut visited = HashSet::new();
@@ -161,10 +157,7 @@ impl DAGTraversal {
     }
 
     /// Get common ancestors of multiple blocks
-    pub fn get_common_ancestors(
-        dag: &BlockDAG,
-        hashes: &[BlockHash],
-    ) -> HashSet<BlockHash> {
+    pub fn get_common_ancestors(dag: &BlockDAG, hashes: &[BlockHash]) -> HashSet<BlockHash> {
         if hashes.is_empty() {
             return HashSet::new();
         }
@@ -194,7 +187,10 @@ impl DAGTraversal {
         let ancestors1 = Self::get_ancestors(dag, hash1);
         let ancestors2 = Self::get_ancestors(dag, hash2);
 
-        let common = ancestors1.intersection(&ancestors2).cloned().collect::<Vec<_>>();
+        let common = ancestors1
+            .intersection(&ancestors2)
+            .cloned()
+            .collect::<Vec<_>>();
 
         if common.is_empty() {
             // Check if they have genesis as common
@@ -237,7 +233,16 @@ mod tests {
         }
         let amount = 100 + seed_bytes.len() as u64;
         let tx = Transaction::new(from, to, amount, 0, 21000, 1);
-        crate::Block::new(parents, 1000 + hash_seed.len() as u64, vec![tx], 42, 0, 0, [0;20], [0;32])
+        crate::Block::new(
+            parents,
+            1000 + hash_seed.len() as u64,
+            vec![tx],
+            42,
+            0,
+            0,
+            [0; 20],
+            [0; 32],
+        )
     }
 
     #[test]

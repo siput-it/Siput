@@ -1,8 +1,8 @@
-use cytah_core::{Transaction, Address};
-use cytah_core::core::transaction::TxPayload;
 use crate::errors::SdkError;
+use siput_core::core::transaction::TxPayload;
+use siput_core::{Address, Transaction};
 
-/// Builder for creating Cytah-Speed transactions.
+/// Builder for creating Siput transactions.
 #[derive(Debug, Default)]
 pub struct TransactionBuilder {
     from: Option<Address>,
@@ -32,13 +32,25 @@ impl TransactionBuilder {
 
     /// Set contract deployment payload
     pub fn deploy_contract(mut self, wasm_code: Vec<u8>, init_args: Vec<u8>) -> Self {
-        self.payload = Some(TxPayload::ContractDeploy { wasm_code, init_args });
+        self.payload = Some(TxPayload::ContractDeploy {
+            wasm_code,
+            init_args,
+        });
         self
     }
 
     /// Set contract call payload
-    pub fn call_contract(mut self, contract_address: Address, method: String, args: Vec<u8>) -> Self {
-        self.payload = Some(TxPayload::ContractCall { contract_address, method, args });
+    pub fn call_contract(
+        mut self,
+        contract_address: Address,
+        method: String,
+        args: Vec<u8>,
+    ) -> Self {
+        self.payload = Some(TxPayload::ContractCall {
+            contract_address,
+            method,
+            args,
+        });
         self
     }
 
@@ -60,18 +72,57 @@ impl TransactionBuilder {
         self
     }
 
+    /// Getters for internal fields to support higher-level SDK operations.
+    pub fn get_nonce(&self) -> Option<u64> {
+        self.nonce
+    }
+
+    pub fn get_gas_limit(&self) -> Option<u64> {
+        self.gas_limit
+    }
+
+    pub fn get_gas_price(&self) -> Option<u64> {
+        self.gas_price
+    }
+
     /// Build the transaction
     pub fn build(self) -> Result<Transaction, SdkError> {
-        let from = self.from.ok_or_else(|| SdkError::TransactionError("Missing from address".into()))?;
-        let payload = self.payload.ok_or_else(|| SdkError::TransactionError("Missing payload".into()))?;
+        let from = self
+            .from
+            .ok_or_else(|| SdkError::TransactionError("Missing from address".into()))?;
+        let payload = self
+            .payload
+            .ok_or_else(|| SdkError::TransactionError("Missing payload".into()))?;
         let nonce = self.nonce.unwrap_or(0);
         let gas_limit = self.gas_limit.unwrap_or(21000);
         let gas_price = self.gas_price.unwrap_or(1);
 
         let tx = match payload {
-            TxPayload::Transfer { to, amount } => Transaction::new_transfer(from, to, amount, nonce, gas_limit, gas_price),
-            TxPayload::ContractDeploy { wasm_code, init_args } => Transaction::new_deploy(from, wasm_code, init_args, nonce, gas_limit, gas_price),
-            TxPayload::ContractCall { contract_address, method, args } => Transaction::new_call(from, contract_address, method, args, nonce, gas_limit, gas_price),
+            TxPayload::Transfer { to, amount } => {
+                Transaction::new_transfer(from, to, amount, nonce, gas_limit, gas_price)
+            }
+            TxPayload::ContractDeploy {
+                wasm_code,
+                init_args,
+            } => Transaction::new_deploy(from, wasm_code, init_args, nonce, gas_limit, gas_price),
+            TxPayload::ContractCall {
+                contract_address,
+                method,
+                args,
+            } => Transaction::new_call(
+                from,
+                contract_address,
+                method,
+                args,
+                nonce,
+                gas_limit,
+                gas_price,
+            ),
+            TxPayload::Coinbase { .. } => {
+                return Err(SdkError::TransactionError(
+                    "Coinbase transactions cannot be built by TransactionBuilder".into(),
+                ))
+            }
         };
 
         Ok(tx)

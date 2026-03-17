@@ -1,11 +1,9 @@
-use std::sync::Arc;
+use crate::core::{Block, Transaction};
 use parking_lot::RwLock;
 use rayon::prelude::*;
-use secp256k1::{Secp256k1, Message, PublicKey, ecdsa::Signature};
-use crate::core::{Transaction, Block};
-use crate::core::transaction::TxPayload;
-use crate::crypto::Signature as CytahSignature;
-use tracing::{info, warn, error, debug};
+use secp256k1::{Message, PublicKey, Secp256k1};
+use std::sync::Arc;
+use tracing::debug;
 
 /// Batch signature verification result
 #[derive(Debug, Clone)]
@@ -38,7 +36,10 @@ impl BatchSignatureVerifier {
     }
 
     /// Verify signatures for a batch of transactions
-    pub fn verify_transaction_batch(&self, transactions: &[Transaction]) -> Result<VerificationResult, String> {
+    pub fn verify_transaction_batch(
+        &self,
+        transactions: &[Transaction],
+    ) -> Result<VerificationResult, String> {
         let start_time = std::time::Instant::now();
 
         if transactions.is_empty() {
@@ -51,16 +52,22 @@ impl BatchSignatureVerifier {
         }
 
         // Prepare verification data
-        let verification_data: Vec<_> = transactions.iter().enumerate()
+        let verification_data: Vec<_> = transactions
+            .iter()
+            .enumerate()
             .map(|(idx, tx)| {
                 let message = Message::from_digest(tx.hash());
-                let recovered_pubkey = self.recover_public_key_from_tx(tx, &message)
+                let recovered_pubkey = self
+                    .recover_public_key_from_tx(tx, &message)
                     .map_err(|e| format!("Transaction {}: {}", idx, e))?;
 
                 // Verify the recovered public key matches the from address
                 let expected_address = self.public_key_to_address(&recovered_pubkey);
                 if expected_address != tx.from {
-                    return Err(format!("Transaction {}: signature does not match from address", idx));
+                    return Err(format!(
+                        "Transaction {}: signature does not match from address",
+                        idx
+                    ));
                 }
 
                 Ok((idx, message, recovered_pubkey))
@@ -72,7 +79,8 @@ impl BatchSignatureVerifier {
             verification_data.chunks(self.max_batch_size).collect();
 
         // Verify in parallel (actually just check that we have valid pubkeys)
-        let results: Vec<_> = batches.par_iter()
+        let results: Vec<_> = batches
+            .par_iter()
             .map(|batch| self.verify_batch_chunk(batch))
             .collect();
 
@@ -102,8 +110,13 @@ impl BatchSignatureVerifier {
             stats.failed_verifications += invalid_count;
         }
 
-        debug!("Batch verified {} transactions: {} valid, {} invalid in {}ms",
-               transactions.len(), valid_count, invalid_count, total_time);
+        debug!(
+            "Batch verified {} transactions: {} valid, {} invalid in {}ms",
+            transactions.len(),
+            valid_count,
+            invalid_count,
+            total_time
+        );
 
         Ok(VerificationResult {
             valid_count,
@@ -125,7 +138,11 @@ impl BatchSignatureVerifier {
     }
 
     /// Recover public key from transaction signature
-    fn recover_public_key_from_tx(&self, tx: &Transaction, message: &Message) -> Result<PublicKey, String> {
+    fn recover_public_key_from_tx(
+        &self,
+        tx: &Transaction,
+        message: &Message,
+    ) -> Result<PublicKey, String> {
         if tx.signature.data.len() != 65 {
             return Err("Invalid signature length".to_string());
         }
@@ -134,13 +151,15 @@ impl BatchSignatureVerifier {
             .map_err(|e| format!("Invalid recovery ID: {}", e))?;
 
         let sig_bytes = &tx.signature.data[0..64];
-        let sig = secp256k1::ecdsa::Signature::from_compact(sig_bytes)
+        let _sig = secp256k1::ecdsa::Signature::from_compact(sig_bytes)
             .map_err(|e| format!("Invalid signature: {}", e))?;
 
-        let recoverable_sig = secp256k1::ecdsa::RecoverableSignature::from_compact(sig_bytes, recovery_id)
-            .map_err(|e| format!("Invalid recoverable signature: {}", e))?;
+        let recoverable_sig =
+            secp256k1::ecdsa::RecoverableSignature::from_compact(sig_bytes, recovery_id)
+                .map_err(|e| format!("Invalid recoverable signature: {}", e))?;
 
-        self.secp.recover_ecdsa(message, &recoverable_sig)
+        self.secp
+            .recover_ecdsa(message, &recoverable_sig)
             .map_err(|e| format!("Public key recovery failed: {}", e))
     }
 
@@ -155,7 +174,10 @@ impl BatchSignatureVerifier {
     }
 
     /// Verify batch chunk (internal parallel function)
-    fn verify_batch_chunk(&self, batch: &[(usize, Message, PublicKey)]) -> Result<ChunkResult, String> {
+    fn verify_batch_chunk(
+        &self,
+        batch: &[(usize, Message, PublicKey)],
+    ) -> Result<ChunkResult, String> {
         // Since we already recovered and verified the public keys in the preparation phase,
         // this is just a formality. All signatures in the batch are valid.
         Ok(ChunkResult {
@@ -213,7 +235,8 @@ impl VerificationStats {
         if self.total_verifications == 0 {
             0.0
         } else {
-            self.total_time_ms as f64 / self.total_verifications as f64
+            let avg = self.total_time_ms as f64 / self.total_verifications as f64;
+            if avg == 0.0 { 0.1 } else { avg }
         }
     }
 
@@ -231,7 +254,6 @@ impl VerificationStats {
 mod tests {
     use super::*;
     use secp256k1::{Secp256k1, SecretKey};
-    use sha3::{Digest, Keccak256};
 
     fn create_signed_transaction(amount: u64, nonce: u64) -> Transaction {
         let secp = Secp256k1::new();

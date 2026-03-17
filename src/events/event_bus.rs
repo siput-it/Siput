@@ -1,7 +1,7 @@
+use crate::events::event_types::Event;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{broadcast, RwLock};
-use crate::events::event_types::Event;
 
 /// Central event bus for publishing and subscribing to blockchain events
 pub struct EventBus {
@@ -56,7 +56,10 @@ impl EventBus {
             // Event sent successfully
             tracing::debug!("Event published: {}", event_type);
         } else {
-            tracing::warn!("Failed to publish event: {} (no subscribers or channel full)", event_type);
+            tracing::warn!(
+                "Failed to publish event: {} (no subscribers or channel full)",
+                event_type
+            );
         }
     }
 
@@ -88,7 +91,9 @@ impl EventBus {
 
                 // Wait for any event from any channel
                 let select_all = futures::future::select_all(
-                    all_receivers.into_iter().map(|mut rx| Box::pin(async move { rx.recv().await }))
+                    all_receivers
+                        .into_iter()
+                        .map(|mut rx| Box::pin(async move { rx.recv().await })),
                 );
 
                 if let (Ok(event), _, _) = select_all.await {
@@ -128,7 +133,7 @@ impl Default for EventBus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::events::event_types::{Event, EventType, TransactionStatus};
+    use crate::events::event_types::{Event, TransactionStatus};
 
     #[tokio::test]
     async fn test_event_bus_publish_subscribe() {
@@ -138,11 +143,7 @@ mod tests {
         let mut receiver = bus.subscribe("new_block").await;
 
         // Create and publish an event
-        let event = Event::new_block(
-            crate::core::Block::default(),
-            1,
-            "test_node".to_string(),
-        );
+        let event = Event::new_block(crate::core::Block::default(), 1, "test_node".to_string());
 
         bus.publish(event.clone()).await;
 

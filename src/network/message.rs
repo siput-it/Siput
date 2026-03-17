@@ -1,6 +1,6 @@
-use serde::{Deserialize, Serialize};
 use crate::core::block::BlockHeader;
-use crate::core::{Block, Transaction, BlockHash};
+use crate::core::{Block, BlockHash, Transaction};
+use serde::{Deserialize, Serialize};
 
 /// Message types for P2P network communication
 #[derive(Clone, Debug, Serialize, Deserialize)]

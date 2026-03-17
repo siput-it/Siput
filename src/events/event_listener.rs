@@ -1,6 +1,6 @@
-use std::sync::Arc;
-use crate::events::event_types::Event;
 use crate::events::event_bus::EventBus;
+use crate::events::event_types::Event;
+use std::sync::Arc;
 
 /// Event listener for subscribing to blockchain events
 pub struct EventListener {
@@ -255,11 +255,8 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
 
         // Publish events
-        let block_event = Event::new_block(
-            crate::core::Block::default(),
-            1,
-            "test_node".to_string(),
-        );
+        let block_event =
+            Event::new_block(crate::core::Block::default(), 1, "test_node".to_string());
         let tx_event = Event::new_transaction(
             crate::core::Transaction::default(),
             crate::events::event_types::TransactionStatus::Pending,

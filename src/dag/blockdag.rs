@@ -1,9 +1,8 @@
-use std::collections::HashSet;
-use crate::core::{Block, BlockHash, Transaction};
-use crate::core::transaction::TxPayload;
-use crate::storage::BlockStore;
-use crate::dag::dag_index::DAGIndex;
 use crate::consensus::mining::CTS_GENESIS_ALLOCATION;
+use crate::core::{Block, BlockHash, Transaction};
+use crate::dag::dag_index::DAGIndex;
+use crate::storage::BlockStore;
+use std::collections::HashSet;
 
 /// Main BlockDAG Engine
 /// Manages the entire DAG structure, validation, and operations
@@ -25,7 +24,7 @@ impl BlockDAG {
     /// Create BlockDAG with genesis block
     pub fn with_genesis(genesis: Block) -> Result<Self, String> {
         let mut dag = BlockDAG::new();
-        
+
         if !genesis.is_genesis() {
             return Err("Block must be genesis block (no parents)".to_string());
         }
@@ -52,11 +51,10 @@ impl BlockDAG {
 
     /// Create automatic genesis block
     pub fn create_genesis_block(&mut self) -> Block {
-        // Genesis address: cyt81ae155e79039d325d94d71c415b5961f87147fc
+        // Genesis address: spt81ae155e79039d325d94d71c415b5961f87147fc
         let genesis_address: [u8; 20] = [
-            0x81, 0xae, 0x15, 0x5e, 0x79, 0x03, 0x9d, 0x32,
-            0x5d, 0x94, 0xd7, 0x1c, 0x41, 0x5b, 0x59, 0x61,
-            0xf8, 0x71, 0x47, 0xfc
+            0x81, 0xae, 0x15, 0x5e, 0x79, 0x03, 0x9d, 0x32, 0x5d, 0x94, 0xd7, 0x1c, 0x41, 0x5b,
+            0x59, 0x61, 0xf8, 0x71, 0x47, 0xfc,
         ];
 
         // Create genesis allocation transaction
@@ -70,18 +68,18 @@ impl BlockDAG {
         );
 
         let genesis = Block::new(
-            vec![],               // no parents
+            vec![], // no parents
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs(),
-            vec![genesis_tx],     // genesis allocation transaction
-            0, // nonce
-            0, // difficulty
-            0, // base fee
-            [0; 20], // producer placeholder
-            [0u8;32], // genesis state root zero
-            );
+            vec![genesis_tx], // genesis allocation transaction
+            0,                // nonce
+            0,                // difficulty
+            0,                // base fee
+            [0; 20],          // producer placeholder
+            [0u8; 32],        // genesis state root zero
+        );
 
         let _ = self.insert_block(genesis.clone());
         genesis
@@ -95,14 +93,20 @@ impl BlockDAG {
 
         // Step 2: Check if block already exists
         if self.store.block_exists(&block.hash) {
-            return Err(format!("Block {} already exists in DAG", hex::encode(block.hash)));
+            return Err(format!(
+                "Block {} already exists in DAG",
+                hex::encode(block.hash)
+            ));
         }
 
         // Step 3: Validate references - all parents must exist
         if !block.header.parent_hashes.is_empty() {
             for parent_hash in &block.header.parent_hashes {
                 if !self.store.block_exists(parent_hash) {
-                    return Err(format!("Parent block {} does not exist", hex::encode(parent_hash)));
+                    return Err(format!(
+                        "Parent block {} does not exist",
+                        hex::encode(parent_hash)
+                    ));
                 }
             }
         } else {
@@ -142,7 +146,12 @@ impl BlockDAG {
         let blue_score = self.compute_blue_score(&annotated_block);
         let topo_index = self.block_count() as u64;
 
-        annotated_block.set_consensus_metadata(selected_parent, blue_score, chain_height, topo_index);
+        annotated_block.set_consensus_metadata(
+            selected_parent,
+            blue_score,
+            chain_height,
+            topo_index,
+        );
 
         // Step 6: Store block
         self.store.insert_block(annotated_block.clone())?;
@@ -174,8 +183,10 @@ impl BlockDAG {
                 Ok(()) => inserted += 1,
                 Err(e) => {
                     // Return error but report how many succeeded
-                    return Err(format!("Failed to insert block {}: {}. Successfully inserted {} blocks", 
-                        inserted, e, inserted));
+                    return Err(format!(
+                        "Failed to insert block {}: {}. Successfully inserted {} blocks",
+                        inserted, e, inserted
+                    ));
                 }
             }
         }
@@ -264,7 +275,8 @@ impl BlockDAG {
         self.get_block(hash)
             .map(|block| {
                 block
-                    .header.parent_hashes
+                    .header
+                    .parent_hashes
                     .iter()
                     .filter_map(|ph| self.get_block(ph))
                     .collect()
@@ -283,7 +295,8 @@ impl BlockDAG {
                 if !self.store.block_exists(parent_hash) {
                     return Err(format!(
                         "Block {} references non-existent parent {}",
-                        hex::encode(block.hash), hex::encode(parent_hash)
+                        hex::encode(block.hash),
+                        hex::encode(parent_hash)
                     ));
                 }
             }
@@ -291,7 +304,12 @@ impl BlockDAG {
 
         // Validate no duplicate blocks
         let hashes = self.store.get_all_hashes();
-        if hashes.len() != hashes.iter().collect::<std::collections::HashSet<_>>().len() {
+        if hashes.len()
+            != hashes
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+        {
             return Err("Duplicate block hashes detected".to_string());
         }
 
@@ -325,7 +343,11 @@ impl BlockDAG {
 
         let total_txs: usize = blocks.iter().map(|b| b.transactions.len()).sum();
         let avg_parents = if !blocks.is_empty() {
-            blocks.iter().map(|b| b.header.parent_hashes.len()).sum::<usize>() / blocks.len()
+            blocks
+                .iter()
+                .map(|b| b.header.parent_hashes.len())
+                .sum::<usize>()
+                / blocks.len()
         } else {
             0
         };
@@ -351,7 +373,8 @@ impl BlockDAG {
 
     /// Check if hash1 is ancestor of hash2
     pub fn is_ancestor(&self, ancestor_hash: &BlockHash, block_hash: &BlockHash) -> bool {
-        self.index.is_ancestor(ancestor_hash, block_hash, &self.store)
+        self.index
+            .is_ancestor(ancestor_hash, block_hash, &self.store)
     }
 
     /// Find Lowest Common Ancestor (LCA)
@@ -382,7 +405,7 @@ impl BlockDAG {
             .unwrap_or_default()
             .as_secs();
 
-        Block::new(tips, timestamp, transactions, 0, 0, 0, [0;20], [0;32])
+        Block::new(tips, timestamp, transactions, 0, 0, 0, [0; 20], [0; 32])
     }
 
     /// Rebuild index from scratch
@@ -429,7 +452,8 @@ impl BlockDAG {
 
     /// Get parent hashes of a block
     pub fn get_block_parents(&self, hash: &BlockHash) -> Option<Vec<BlockHash>> {
-        self.get_block(hash).map(|block| block.header.parent_hashes.clone())
+        self.get_block(hash)
+            .map(|block| block.header.parent_hashes.clone())
     }
 
     /// Get blue set for a block (simplified: all ancestors for now)
@@ -497,7 +521,16 @@ mod tests {
         }
         let amount = 100 + seed_bytes.len() as u64;
         let tx = Transaction::new(from, to, amount, 0, 21000, 1);
-        Block::new(parents, 1000 + hash_seed.len() as u64, vec![tx], 42, 0, 0, [0;20], [0;32])
+        Block::new(
+            parents,
+            1000 + hash_seed.len() as u64,
+            vec![tx],
+            42,
+            0,
+            0,
+            [0; 20],
+            [0; 32],
+        )
     }
 
     #[test]
@@ -600,10 +633,7 @@ mod tests {
         dag.insert_block(parent1.clone()).unwrap();
         dag.insert_block(parent2.clone()).unwrap();
 
-        let child = create_test_block(
-            "child",
-            vec![parent1.hash.clone(), parent2.hash.clone()],
-        );
+        let child = create_test_block("child", vec![parent1.hash.clone(), parent2.hash.clone()]);
         dag.insert_block(child.clone()).unwrap();
 
         assert_eq!(dag.block_count(), 4);
@@ -673,7 +703,10 @@ mod tests {
 
         let order = dag.get_topological_order();
         assert_eq!(order.len(), 2);
-        assert!(order.iter().position(|h| h == &genesis.hash) < order.iter().position(|h| h == &child.hash));
+        assert!(
+            order.iter().position(|h| h == &genesis.hash)
+                < order.iter().position(|h| h == &child.hash)
+        );
     }
 
     #[test]

@@ -1,13 +1,13 @@
-use std::collections::HashMap;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use crate::core::transaction::TxPayload;
+use crate::core::Transaction;
+use crate::security::pre_validation::TransactionPreValidator;
 use parking_lot::RwLock;
 use rand::prelude::*;
-use tokio::time::interval;
-use tracing::{info, warn, error, debug};
-use crate::core::Transaction;
-use crate::core::transaction::TxPayload;
-use crate::security::pre_validation::TransactionPreValidator;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+use tracing::debug;
 
 /// Spam detection configuration
 #[derive(Debug, Clone)]
@@ -28,7 +28,7 @@ pub struct SpamDetectionConfig {
 #[derive(Debug, Clone)]
 struct TransactionPattern {
     /// Transaction hash
-    hash: [u8; 32],
+    _hash: [u8; 32],
     /// Amount (0 for non-transfer transactions)
     amount: u64,
     /// Gas price
@@ -93,7 +93,9 @@ impl SpamDetector {
         });
 
         // Clean old transactions
-        activity.transactions.retain(|&time| now.duration_since(time) < Duration::from_secs(60));
+        activity
+            .transactions
+            .retain(|&time| now.duration_since(time) < Duration::from_secs(60));
 
         // Check rate limit
         if activity.transactions.len() >= self.config.max_tps_per_ip as usize {
@@ -103,8 +105,12 @@ impl SpamDetector {
         }
 
         // Check burst detection
-        let recent_count = activity.transactions.iter()
-            .filter(|&&time| now.duration_since(time) < Duration::from_secs(self.config.burst_window_seconds))
+        let recent_count = activity
+            .transactions
+            .iter()
+            .filter(|&&time| {
+                now.duration_since(time) < Duration::from_secs(self.config.burst_window_seconds)
+            })
             .count();
 
         if recent_count >= self.config.burst_threshold as usize {
@@ -119,7 +125,7 @@ impl SpamDetector {
 
         // Check pattern similarity
         let tx_pattern = TransactionPattern {
-            hash: tx.hash(),
+            _hash: tx.hash(),
             amount: match &tx.payload {
                 TxPayload::Transfer { amount, .. } => *amount,
                 TxPayload::Coinbase { amount, .. } => *amount,
@@ -174,7 +180,8 @@ impl SpamDetector {
         if a.payload_size == b.payload_size {
             score += 1.0;
         } else if a.payload_size > 0 && b.payload_size > 0 {
-            let len_diff = (a.payload_size as f64 - b.payload_size as f64).abs() / (a.payload_size.max(b.payload_size) as f64);
+            let len_diff = (a.payload_size as f64 - b.payload_size as f64).abs()
+                / (a.payload_size.max(b.payload_size) as f64);
             score += (1.0 - len_diff).max(0.0);
         }
         factors += 1.0;
@@ -198,11 +205,9 @@ impl SpamDetector {
         let global_patterns = Arc::clone(&self.global_patterns);
         let cleanup_interval = self.config.cleanup_interval_seconds;
 
-        tokio::spawn(async move {
-            let mut interval = interval(Duration::from_secs(cleanup_interval));
-
+        thread::spawn(move || {
             loop {
-                interval.tick().await;
+                thread::sleep(Duration::from_secs(cleanup_interval));
                 let now = Instant::now();
 
                 // Clean IP activity
@@ -319,20 +324,20 @@ impl FuzzTester {
 
         // Random amount (sometimes extreme values)
         let amount = match rng.gen_range(0..10) {
-            0 => 0, // Zero amount
+            0 => 0,        // Zero amount
             1 => u64::MAX, // Max amount
             _ => rng.gen_range(1..1_000_000),
         };
 
         // Random gas parameters
         let gas_limit = match rng.gen_range(0..10) {
-            0 => 0, // Zero gas
+            0 => 0,        // Zero gas
             1 => u64::MAX, // Max gas
             _ => rng.gen_range(21000..8_000_000),
         };
 
         let gas_price = match rng.gen_range(0..10) {
-            0 => 0, // Zero price
+            0 => 0,        // Zero price
             1 => u64::MAX, // Max price
             _ => rng.gen_range(1_000_000_000..100_000_000_000),
         };
@@ -343,12 +348,19 @@ impl FuzzTester {
             1 => {
                 let wasm_code: Vec<u8> = (0..rng.gen_range(100..1000)).map(|_| rng.gen()).collect();
                 let init_args: Vec<u8> = (0..rng.gen_range(0..100)).map(|_| rng.gen()).collect();
-                TxPayload::ContractDeploy { wasm_code, init_args }
+                TxPayload::ContractDeploy {
+                    wasm_code,
+                    init_args,
+                }
             }
             _ => {
                 let method = format!("method_{}", rng.gen_range(0..100));
                 let args: Vec<u8> = (0..rng.gen_range(0..200)).map(|_| rng.gen()).collect();
-                TxPayload::ContractCall { contract_address: to, method, args }
+                TxPayload::ContractCall {
+                    contract_address: to,
+                    method,
+                    args,
+                }
             }
         };
 
@@ -375,7 +387,9 @@ impl FuzzTester {
             TxPayload::Transfer { amount, to } => (*amount, *to),
             TxPayload::Coinbase { amount, to, .. } => (*amount, *to),
             TxPayload::ContractDeploy { wasm_code: _, .. } => (0, [0u8; 20]),
-            TxPayload::ContractCall { contract_address, .. } => (0, *contract_address),
+            TxPayload::ContractCall {
+                contract_address, ..
+            } => (0, *contract_address),
         };
 
         if amount == 0 && matches!(tx.payload, TxPayload::Transfer { .. }) {
@@ -389,7 +403,8 @@ impl FuzzTester {
         } else if tx.from == to && matches!(tx.payload, TxPayload::Transfer { .. }) {
             Some("Self-transfer transaction".to_string())
         } else if let TxPayload::ContractDeploy { wasm_code, .. } = &tx.payload {
-            if wasm_code.len() > 100 * 1024 { // 100KB
+            if wasm_code.len() > 100 * 1024 {
+                // 100KB
                 Some("Large WASM code payload".to_string())
             } else {
                 None
@@ -524,7 +539,10 @@ mod tests {
         }
 
         // Should block on rate limit
-        assert!(matches!(detector.check_spam(&tx, ip), SpamResult::Blocked(SpamReason::RateLimitExceeded)));
+        assert!(matches!(
+            detector.check_spam(&tx, ip),
+            SpamResult::Blocked(SpamReason::RateLimitExceeded)
+        ));
     }
 
     #[test]

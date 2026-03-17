@@ -1,4 +1,4 @@
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 /// Cryptographic algorithms supported by the system.  Existing history
 /// assumes Secp256k1 signatures; newer algorithms may be added later

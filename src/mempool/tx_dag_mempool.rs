@@ -1,8 +1,8 @@
-use std::collections::{HashMap, HashSet};
-use parking_lot::{RwLock, Mutex};
-use std::sync::Arc;
-use crate::core::{Transaction, Address};
+use crate::core::{Address, Transaction};
 use crate::state::state_manager::StateManager;
+use parking_lot::{Mutex, RwLock};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// Rate limit window in seconds (per source)
 const RATE_LIMIT_WINDOW_SECS: u64 = 60;
@@ -24,11 +24,7 @@ pub struct MempoolTransaction {
 }
 
 impl MempoolTransaction {
-    pub fn new(
-        transaction: Transaction,
-        parent_tx_hashes: Vec<[u8; 32]>,
-        timestamp: u64,
-    ) -> Self {
+    pub fn new(transaction: Transaction, parent_tx_hashes: Vec<[u8; 32]>, timestamp: u64) -> Self {
         let is_ready = parent_tx_hashes.is_empty();
         Self {
             transaction,
@@ -40,7 +36,7 @@ impl MempoolTransaction {
 }
 
 /// DAG-based mempool untuk menyimpan dan mengatur transaksi
-/// 
+///
 /// Fitur:
 /// - Menyimpan transaksi dengan dependency DAG
 /// - Melacak parent-child relationships
@@ -138,7 +134,10 @@ impl TxDagMempool {
         let base = *self.current_base_fee.read();
         let threshold = std::cmp::max(base, self.min_gas_price);
         if tx.gas_price < threshold {
-            return Err(format!("Gas price {} below minimum {}", tx.gas_price, threshold));
+            return Err(format!(
+                "Gas price {} below minimum {}",
+                tx.gas_price, threshold
+            ));
         }
 
         // Enforce sender balance > 0 (basic check)
@@ -148,7 +147,8 @@ impl TxDagMempool {
         }
 
         let tx_hash = tx.hash();
-        let tx_hash_array: [u8; 32] = tx_hash.try_into()
+        let tx_hash_array: [u8; 32] = tx_hash
+            .try_into()
             .map_err(|_| "Invalid transaction hash".to_string())?;
 
         // Jangan tambahkan duplikat
@@ -165,8 +165,10 @@ impl TxDagMempool {
         }
 
         // Tentukan apakah transaksi ready
-        let is_ready = parent_tx_hashes.is_empty() || 
-            parent_tx_hashes.iter().all(|parent_hash| !txs.contains_key(parent_hash));
+        let is_ready = parent_tx_hashes.is_empty()
+            || parent_tx_hashes
+                .iter()
+                .all(|parent_hash| !txs.contains_key(parent_hash));
 
         let mempool_tx = MempoolTransaction::new(
             tx.clone(),
@@ -224,10 +226,7 @@ impl TxDagMempool {
     /// Transaksi siap jika semua dependencies sudah fulfilled atau tidak ada dependencies
     pub fn get_ready_transactions(&self) -> Vec<MempoolTransaction> {
         let txs = self.transactions.read();
-        txs.values()
-            .filter(|tx| tx.is_ready)
-            .cloned()
-            .collect()
+        txs.values().filter(|tx| tx.is_ready).cloned().collect()
     }
 
     /// Return number of transactions currently in the mempool
@@ -239,14 +238,14 @@ impl TxDagMempool {
     /// Mark transaksi sebagai sudah dieksekusi (included dalam block)
     pub fn remove_transaction(&self, tx_hash: &[u8; 32]) -> Option<MempoolTransaction> {
         let mut txs = self.transactions.write();
-        
+
         let removed = txs.remove(tx_hash);
 
         if removed.is_some() {
             // Update parent-child map
             let mut parent_child = self.parent_child_map.write();
             parent_child.remove(tx_hash);
-            
+
             // Update children's ready status
             if let Some(children) = parent_child.get(tx_hash) {
                 for child_hash in children {
@@ -256,8 +255,7 @@ impl TxDagMempool {
                         let deps = child.parent_tx_hashes.clone();
                         // release mutable borrow before checking
                         let _ = child;
-                        let all_dependencies_fulfilled = deps.iter()
-                            .all(|p| !txs.contains_key(p));
+                        let all_dependencies_fulfilled = deps.iter().all(|p| !txs.contains_key(p));
                         if let Some(child2) = txs.get_mut(child_hash) {
                             child2.is_ready = all_dependencies_fulfilled;
                         }
@@ -319,9 +317,14 @@ impl TxDagMempool {
 mod tests {
     use super::*;
     use secp256k1::{Secp256k1, SecretKey};
-    use sha2::{Sha256, Digest};
+    use sha2::{Digest, Sha256};
 
-    fn create_test_transaction(to: Address, amount: u64, nonce: u64, secret_key: &SecretKey) -> Transaction {
+    fn create_test_transaction(
+        to: Address,
+        amount: u64,
+        nonce: u64,
+        secret_key: &SecretKey,
+    ) -> Transaction {
         let secp = Secp256k1::new();
         let pubkey = secret_key.public_key(&secp);
         let pubkey_hash = Sha256::digest(&pubkey.serialize()[1..]);
@@ -349,7 +352,10 @@ mod tests {
         let from: Address = pubkey_hash[12..32].try_into().unwrap();
 
         // fund the derived sender account so balance isn't zero
-        state.lock().state_tree.update_account(from, crate::state::state_tree::Account::new(1000, 0));
+        state
+            .lock()
+            .state_tree
+            .update_account(from, crate::state::state_tree::Account::new(1000, 0));
         let mempool = TxDagMempool::new(1000, state.clone(), DEFAULT_MIN_GAS_PRICE);
         let to = [2u8; 20];
 
@@ -370,7 +376,10 @@ mod tests {
         let from: Address = pubkey_hash[12..32].try_into().unwrap();
 
         // fund the derived sender account so balance isn't zero
-        state.lock().state_tree.update_account(from, crate::state::state_tree::Account::new(1000, 0));
+        state
+            .lock()
+            .state_tree
+            .update_account(from, crate::state::state_tree::Account::new(1000, 0));
         let mempool = TxDagMempool::new(1000, state.clone(), DEFAULT_MIN_GAS_PRICE);
         let to = [2u8; 20];
 
@@ -390,12 +399,17 @@ mod tests {
         let from: Address = pubkey_hash[12..32].try_into().unwrap();
 
         // fund the derived sender account so balance isn't zero
-        state.lock().state_tree.update_account(from, crate::state::state_tree::Account::new(1000, 0));
+        state
+            .lock()
+            .state_tree
+            .update_account(from, crate::state::state_tree::Account::new(1000, 0));
         let mempool = TxDagMempool::new(1000, state.clone(), DEFAULT_MIN_GAS_PRICE);
         let to = [2u8; 20];
 
         let tx = create_test_transaction(to, 100, 0, &secret_key);
-        mempool.add_transaction(tx, vec![], Some("peer2".to_string())).unwrap();
+        mempool
+            .add_transaction(tx, vec![], Some("peer2".to_string()))
+            .unwrap();
 
         let ready = mempool.get_ready_transactions();
         assert_eq!(ready.len(), 1);
@@ -412,12 +426,17 @@ mod tests {
         let from: Address = pubkey_hash[12..32].try_into().unwrap();
 
         // fund the derived sender account so balance isn't zero
-        state.lock().state_tree.update_account(from, crate::state::state_tree::Account::new(1000, 0));
+        state
+            .lock()
+            .state_tree
+            .update_account(from, crate::state::state_tree::Account::new(1000, 0));
         let mempool = TxDagMempool::new(1000, state.clone(), DEFAULT_MIN_GAS_PRICE);
         let to = [2u8; 20];
 
         let tx = create_test_transaction(to, 100, 0, &secret_key);
-        mempool.add_transaction(tx.clone(), vec![], Some("src".to_string())).unwrap();
+        mempool
+            .add_transaction(tx.clone(), vec![], Some("src".to_string()))
+            .unwrap();
         assert_eq!(mempool.size(), 1);
 
         let tx_hash_vec = tx.hash();
@@ -439,7 +458,6 @@ mod tests {
         assert!(res.is_err());
     }
 
-
     #[test]
     fn test_reject_low_gas_price() {
         let state = Arc::new(Mutex::new(StateManager::new()));
@@ -450,7 +468,10 @@ mod tests {
         let from: Address = pubkey_hash[12..32].try_into().unwrap();
 
         // fund the derived sender account so balance isn't zero
-        state.lock().state_tree.update_account(from, crate::state::state_tree::Account::new(1000, 0));
+        state
+            .lock()
+            .state_tree
+            .update_account(from, crate::state::state_tree::Account::new(1000, 0));
         let mempool = TxDagMempool::new(10, state.clone(), 100);
         let to = [2u8; 20];
         let mut tx = create_test_transaction(to, 10, 0, &secret_key);
@@ -469,7 +490,10 @@ mod tests {
         let from: Address = pubkey_hash[12..32].try_into().unwrap();
 
         // fund the derived sender account so it has non-zero balance
-        state.lock().state_tree.update_account(from, crate::state::state_tree::Account::new(1000, 0));
+        state
+            .lock()
+            .state_tree
+            .update_account(from, crate::state::state_tree::Account::new(1000, 0));
         let mempool = TxDagMempool::new(1000, state.clone(), DEFAULT_MIN_GAS_PRICE);
         let to = [2u8; 20];
         for _ in 0..MAX_TX_PER_SOURCE {
@@ -491,16 +515,23 @@ mod tests {
         let from: Address = pubkey_hash[12..32].try_into().unwrap();
 
         // fund the derived sender account so it can add transactions
-        state.lock().state_tree.update_account(from, crate::state::state_tree::Account::new(1000, 0));
+        state
+            .lock()
+            .state_tree
+            .update_account(from, crate::state::state_tree::Account::new(1000, 0));
         let mempool = TxDagMempool::new(1, state.clone(), DEFAULT_MIN_GAS_PRICE);
         let to = [2u8; 20];
         let mut tx1 = create_test_transaction(to, 1, 0, &secret_key);
         tx1.gas_price = 10;
-        mempool.add_transaction(tx1.clone(), vec![], Some("peer6".to_string())).unwrap();
+        mempool
+            .add_transaction(tx1.clone(), vec![], Some("peer6".to_string()))
+            .unwrap();
         let mut tx2 = create_test_transaction(to, 1, 1, &secret_key);
         tx2.gas_price = 20;
         // should drop tx1 and accept tx2
-        mempool.add_transaction(tx2.clone(), vec![], Some("peer6".to_string())).unwrap();
+        mempool
+            .add_transaction(tx2.clone(), vec![], Some("peer6".to_string()))
+            .unwrap();
         assert_eq!(mempool.size(), 1);
         let entries = mempool.get_all_transactions();
         assert_eq!(entries[0].transaction.gas_price, 20);

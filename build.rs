@@ -15,7 +15,10 @@ fn main() {
     // Export environment variables for build scripts (librocksdb-sys / bindgen).
     println!("cargo:rustc-env=CPATH={}", include_path);
     println!("cargo:rustc-env=CPLUS_INCLUDE_PATH={}", include_path);
-    println!("cargo:rustc-env=BINDGEN_EXTRA_CLANG_ARGS=-I{}", include_path);
+    println!(
+        "cargo:rustc-env=BINDGEN_EXTRA_CLANG_ARGS=-I{}",
+        include_path
+    );
 
     // Ensure the C++ compiler defines the <cstdint> types when compiling RocksDB.
     // Some RocksDB versions omit <cstdint> in headers, which breaks modern Clang/GCC.
@@ -75,7 +78,8 @@ fn patch_rocksdb_headers_in_registry(cargo_home: &str) {
                                         .open(&child_path)
                                     {
                                         // Prepend the include to the file
-                                        let new_contents = format!("#include <cstdint>\n{}", contents);
+                                        let new_contents =
+                                            format!("#include <cstdint>\n{}", contents);
                                         let _ = file.write_all(new_contents.as_bytes());
                                     }
                                 }

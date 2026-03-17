@@ -1,20 +1,23 @@
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use parking_lot::RwLock;
-use tokio::time::{Duration, interval};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use tokio::time::{interval, Duration};
 
-use crate::core::{Transaction, BlockHash};
-use crate::dag::blockdag::BlockDAG;
-use crate::consensus::ghostdag::GHOSTDAGEngine;
-use crate::state::state_manager::StateManager;
-use crate::execution::transaction_executor::TransactionExecutor;
-use crate::mempool::TxDagMempool;
-use crate::storage::{BlockStore, ChainStorage};
 use crate::block::BlockProducer;
-use crate::finality::FinalityEngine;
-use crate::contracts::ContractRegistry;
-use crate::network::{DiscoveryManager, StateSyncManager};
-use crate::consensus::mining::MiningController;
+use crate::consensus::ghostdag::GHOSTDAGEngine;
 use crate::consensus::mining::Consensus;
+use crate::consensus::mining::MiningController;
+use crate::contracts::ContractRegistry;
+use crate::core::{BlockHash, Transaction};
+use crate::dag::blockdag::BlockDAG;
+use crate::execution::transaction_executor::TransactionExecutor;
+use crate::finality::FinalityEngine;
+use crate::mempool::TxDagMempool;
+use crate::network::{DiscoveryManager, StateSyncManager};
+use crate::state::state_manager::StateManager;
+use crate::storage::{BlockStore, ChainStorage};
 
 /// Snapshot of DAG state that can be safely used across async boundaries.
 ///
@@ -30,7 +33,7 @@ pub struct DagSnapshot {
 }
 
 /// Node runtime yang menjalankan blockchain node
-/// 
+///
 /// Komponen:
 /// - BlockDAG: struktur DAG dari blok
 /// - GHOSTDAG: consensus engine
@@ -94,7 +97,14 @@ impl NodeRuntime {
         _max_peers: usize,
         mempool_size: usize,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::new_with_config_and_db(node_id, block_interval, confirmation_depth, _max_peers, mempool_size, "./data/contracts.db")
+        Self::new_with_config_and_db(
+            node_id,
+            block_interval,
+            confirmation_depth,
+            _max_peers,
+            mempool_size,
+            "./data/contracts.db",
+        )
     }
 
     pub fn new_with_config_and_db(
@@ -105,8 +115,10 @@ impl NodeRuntime {
         mempool_size: usize,
         db_path: &str,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let chain_storage = Arc::new(ChainStorage::open(db_path)
-            .map_err(|e| format!("Failed to open chain storage: {}", e))?);
+        let chain_storage = Arc::new(
+            ChainStorage::open(db_path)
+                .map_err(|e| format!("Failed to open chain storage: {}", e))?,
+        );
 
         let blockdag = Arc::new(RwLock::new(BlockDAG::new()));
         // create state manager first so we can hand a reference to the mempool
@@ -123,7 +135,9 @@ impl NodeRuntime {
         let registry_db_path = format!("{}-registry", db_path);
         let pruner_db_path = format!("{}-pruner", db_path);
 
-        let executor = Arc::new(parking_lot::Mutex::new(TransactionExecutor::new_with_db_path(&executor_db_path)));
+        let executor = Arc::new(parking_lot::Mutex::new(
+            TransactionExecutor::new_with_db_path(&executor_db_path),
+        ));
         let finality_engine = Arc::new(FinalityEngine::new(confirmation_depth));
         // pruning is optional; we always create a pruner but wrap in Arc+Mutex for
         // interior mutability since `execute_block` borrows &self.
@@ -134,7 +148,8 @@ impl NodeRuntime {
                 100_000,
                 1000,
                 1000,
-            ).unwrap(),
+            )
+            .unwrap(),
         )));
 
         let block_producer = Arc::new(BlockProducer::new(
@@ -150,7 +165,7 @@ impl NodeRuntime {
         // Initialize contract registry with persistent RocksDB backend
         let contract_registry = Arc::new(parking_lot::Mutex::new(
             ContractRegistry::new(&registry_db_path)
-                .map_err(|e| format!("Failed to initialize contract registry: {}", e))?
+                .map_err(|e| format!("Failed to initialize contract registry: {}", e))?,
         ));
 
         // Initialize discovery manager for network peer orchestration
@@ -280,7 +295,10 @@ impl NodeRuntime {
 
         let mut finality_timer = interval(Duration::from_millis(1000)); // Check finality every 1s
 
-        tracing::info!("Node runtime started. Node ID: {}", hex::encode(self.node_id));
+        tracing::info!(
+            "Node runtime started. Node ID: {}",
+            hex::encode(self.node_id)
+        );
 
         loop {
             tokio::select! {
@@ -304,21 +322,20 @@ impl NodeRuntime {
                 .map(|b| b.header.chain_height)
                 .max()
                 .unwrap_or(0);
-            let last_block_timestamp = tip_blocks
-                .iter()
-                .map(|b| b.header.timestamp)
-                .max();
+            let last_block_timestamp = tip_blocks.iter().map(|b| b.header.timestamp).max();
 
             let genesis_hash = dag
                 .get_topological_order()
                 .iter()
-                .find_map(|h| {
-                    dag.get_block(h)
-                        .filter(|b| b.is_genesis())
-                        .map(|b| b.hash)
-                });
+                .find_map(|h| dag.get_block(h).filter(|b| b.is_genesis()).map(|b| b.hash));
 
-            (tip_count, height, last_block_timestamp, tip_hashes, genesis_hash)
+            (
+                tip_count,
+                height,
+                last_block_timestamp,
+                tip_hashes,
+                genesis_hash,
+            )
         };
 
         DagSnapshot {
@@ -348,7 +365,10 @@ impl NodeRuntime {
                 let mut ghostdag = self.ghostdag.write();
                 ghostdag.attach_dag(dag_snapshot.clone());
                 if let Err(e) = ghostdag.generate_ordering() {
-                    tracing::warn!("Failed to generate GHOSTDAG ordering during genesis tip activation: {}", e);
+                    tracing::warn!(
+                        "Failed to generate GHOSTDAG ordering during genesis tip activation: {}",
+                        e
+                    );
                 }
             }
         }
@@ -386,7 +406,7 @@ impl NodeRuntime {
         let state_root = self.state_manager.lock().get_state_root();
 
         // Use specialist block creation that avoids taking a DAG lock while mining.
-        let mut block = self.block_producer.create_block_with_snapshot(
+        let block = self.block_producer.create_block_with_snapshot(
             difficulty,
             base_fee,
             state_root,
@@ -408,7 +428,10 @@ impl NodeRuntime {
             let mut ghostdag = self.ghostdag.write();
             ghostdag.attach_dag(dag_snapshot2.clone());
             if let Err(e) = ghostdag.generate_ordering() {
-                tracing::warn!("Failed to generate GHOSTDAG ordering after bootstrap: {}", e);
+                tracing::warn!(
+                    "Failed to generate GHOSTDAG ordering after bootstrap: {}",
+                    e
+                );
             }
         }
 
@@ -436,6 +459,7 @@ impl NodeRuntime {
     }
 
     /// Produce block periodically
+    #[allow(dead_code)]
     async fn produce_block(&self) -> Result<(), String> {
         // Only produce blocks when mining is enabled
         if !self.mining_enabled.load(Ordering::Relaxed) {
@@ -471,7 +495,9 @@ impl NodeRuntime {
         let chain_progress = (dag_snapshot.height + 1) as f64;
         let recent_timestamps = {
             let dag = self.blockdag.read();
-            dag.get_recent_timestamps(crate::consensus::mining::RewardConfig::default().activity_window)
+            dag.get_recent_timestamps(
+                crate::consensus::mining::RewardConfig::default().activity_window,
+            )
         };
         let parent_hashes = crate::consensus::select_mining_parents(
             &dag_snapshot.tip_hashes,
@@ -517,7 +543,8 @@ impl NodeRuntime {
                 // Remove transaksi dari mempool
                 for tx in &block.transactions {
                     let tx_hash_vec = tx.hash();
-                    let tx_hash: [u8; 32] = tx_hash_vec.try_into()
+                    let tx_hash: [u8; 32] = tx_hash_vec
+                        .try_into()
                         .map_err(|_| "Invalid hash".to_string())?;
                     (*self.mempool).remove_transaction(&tx_hash);
                 }
@@ -562,17 +589,25 @@ impl NodeRuntime {
                 );
 
                 if expected_reward != block.reward {
-                    return Err(format!("Invalid block reward: expected {} but block has {}", expected_reward, block.reward));
+                    return Err(format!(
+                        "Invalid block reward: expected {} but block has {}",
+                        expected_reward, block.reward
+                    ));
                 }
             }
         }
 
         let mut exec = self.executor.lock();
+        // Ensure executor has the latest up-to-date state before running the block
+        exec.contract_executor.state_manager = self.state_manager.lock().clone();
         let result = exec.execute_block(block);
 
         if result.success {
-            // apply transactions from block (state changes already applied during
-            // execution).  We still call the hook in case it is used later.
+            // persist changes back to the node state manager
+            *self.state_manager.lock() = exec.contract_executor.state_manager.clone();
+
+            // apply transactions from block (state changes are already applied during
+            // execution but call this hook for compatibility).
             let mut state = self.state_manager.lock();
             state.apply_block(&block.transactions)?;
 
@@ -609,13 +644,15 @@ impl NodeRuntime {
                 .unwrap_or(0);
             let _ = self.chain_storage.put_meta("height", &height.to_le_bytes());
 
-            tracing::debug!("Block executed: {} txs, miner credit {}", result.executed_transactions, total_miner_credit);
+            tracing::debug!(
+                "Block executed: {} txs, miner credit {}",
+                result.executed_transactions,
+                total_miner_credit
+            );
         }
 
         Ok(())
     }
-
-
 
     /// Check finality based on the current DAG state
     fn check_finality(&self) -> Result<(), String> {
@@ -670,16 +707,34 @@ impl NodeRuntime {
         (*self.mempool).size()
     }
 
-    /// Get connected peers (P2P disabled in this runtime)
+    /// Get connected peers
     pub fn get_connected_peers(&self) -> Vec<String> {
-        Vec::new()
+        // If active P2P node exists, prefer it
+        if let Some(peer_ids) = self.get_connected_peers_from_p2p() {
+            return peer_ids;
+        }
+
+        // Fallback to discovery manager known peers
+        self.discovery_manager.get_connected_peer_ids()
     }
 
     /// Get peer count
     pub fn get_peer_count(&self) -> usize {
-        // In this simplified runtime, we don't have actual P2P peers
-        // This would be implemented in the full P2P node
-        0
+        self.get_connected_peers().len()
+    }
+
+    /// Get current mining hash rate in hashes per second (approximate)
+    pub fn get_hash_rate(&self) -> f64 {
+        if let Some(mining_controller) = &self.mining_controller {
+            mining_controller.get_hash_rate()
+        } else {
+            0.0
+        }
+    }
+
+    /// If P2P component is active, return peer list
+    fn get_connected_peers_from_p2p(&self) -> Option<Vec<String>> {
+        None
     }
 
     /// Get detailed peer information
@@ -737,10 +792,10 @@ impl NodeRuntime {
         let finality_height = self.get_finality_height().unwrap_or(0);
 
         Ok(SystemMetrics {
-            tps: 0.0, // Would need transaction rate tracking
+            tps: 0.0,                // Would need transaction rate tracking
             network_latency_ms: 0.0, // Would need network monitoring
-            memory_mb: 0, // Would need system monitoring
-            storage_mb: 0, // Would need storage monitoring
+            memory_mb: 0,            // Would need system monitoring
+            storage_mb: 0,           // Would need storage monitoring
             mempool_size,
             block_count,
             finality_height,
@@ -752,9 +807,9 @@ impl NodeRuntime {
         if let Some(pruner) = &self.pruner {
             // For manual pruning, we'll simulate pruning by calling maybe_prune
             // with a high current height to trigger pruning
-            let mut pruner_guard = pruner.lock();
+            let pruner_guard = pruner.lock();
             let mut state = self.state_manager.lock();
-            pruner_guard.maybe_prune(200_000 + window as u64, &mut state);
+            let _ = pruner_guard.maybe_prune(200_000 + window as u64, &mut state);
             Ok(window) // Return window size as indication of pruning
         } else {
             Err("Pruning not configured".to_string())
@@ -808,21 +863,45 @@ mod tests {
 
     #[tokio::test]
     async fn test_node_creation() {
-        let node = NodeRuntime::new_with_config_and_db([1; 20], 500, 3, 10, 1000, "./data/test_node_create.db").unwrap();
+        let node = NodeRuntime::new_with_config_and_db(
+            [1; 20],
+            500,
+            3,
+            10,
+            1000,
+            "./data/test_node_create.db",
+        )
+        .unwrap();
         assert_eq!(node.node_id, [1; 20]);
         assert_eq!(node.block_interval, 500);
     }
 
     #[tokio::test]
     async fn test_node_initialization() {
-        let node = NodeRuntime::new_with_config_and_db([2; 20], 500, 3, 10, 1000, "./data/test_node_init.db").unwrap();
+        let node = NodeRuntime::new_with_config_and_db(
+            [2; 20],
+            500,
+            3,
+            10,
+            1000,
+            "./data/test_node_init.db",
+        )
+        .unwrap();
         let result = node.initialize().await;
         assert!(result.is_ok());
     }
 
     #[tokio::test]
     async fn test_get_tips() {
-        let node = NodeRuntime::new_with_config_and_db([3; 20], 500, 3, 10, 1000, "./data/test_node_tips.db").unwrap();
+        let node = NodeRuntime::new_with_config_and_db(
+            [3; 20],
+            500,
+            3,
+            10,
+            1000,
+            "./data/test_node_tips.db",
+        )
+        .unwrap();
         node.initialize().await.unwrap();
         let tips = node.get_tips();
         assert!(!tips.is_empty());
@@ -830,13 +909,29 @@ mod tests {
 
     #[tokio::test]
     async fn test_get_mempool_size() {
-        let node = NodeRuntime::new_with_config_and_db([4; 20], 500, 3, 10, 1000, "./data/test_node_mempool.db").unwrap();
+        let node = NodeRuntime::new_with_config_and_db(
+            [4; 20],
+            500,
+            3,
+            10,
+            1000,
+            "./data/test_node_mempool.db",
+        )
+        .unwrap();
         assert_eq!(node.get_mempool_size(), 0);
     }
 
     #[tokio::test]
     async fn test_get_connected_peers() {
-        let node = NodeRuntime::new_with_config_and_db([5; 20], 500, 3, 10, 1000, "./data/test_node_peers.db").unwrap();
+        let node = NodeRuntime::new_with_config_and_db(
+            [5; 20],
+            500,
+            3,
+            10,
+            1000,
+            "./data/test_node_peers.db",
+        )
+        .unwrap();
         let peers = node.get_connected_peers();
         assert_eq!(peers.len(), 0);
     }
@@ -844,16 +939,29 @@ mod tests {
     #[tokio::test]
     async fn test_miner_reward_credit() {
         // construct a simple environment and manually execute a block with one tx
-        let node = NodeRuntime::new_with_config_and_db([6; 20], 500, 3, 10, 1000, "./data/test_node_miner.db").unwrap();
+        let node = NodeRuntime::new_with_config_and_db(
+            [6; 20],
+            500,
+            3,
+            10,
+            1000,
+            "./data/test_node_miner.db",
+        )
+        .unwrap();
         node.initialize().await.unwrap();
 
         // give sender enough balance
         let sender: crate::core::transaction::Address = [9; 20];
-        node.state_manager.lock().state_tree.update_account(sender, crate::state::state_tree::Account::new(1000000, 0));
+        node.state_manager
+            .lock()
+            .state_tree
+            .update_account(sender, crate::state::state_tree::Account::new(1000000, 0));
         let receiver: crate::core::transaction::Address = [8; 20];
 
-        let mut tx = crate::core::transaction::Transaction::new_transfer(sender, receiver, 100, 0, 21000, 1);
-        tx.sign(&secp256k1::SecretKey::from_slice(&[1; 32]).unwrap()).unwrap();
+        let mut tx =
+            crate::core::transaction::Transaction::new_transfer(sender, receiver, 100, 0, 21000, 1);
+        tx.sign(&secp256k1::SecretKey::from_slice(&[1; 32]).unwrap())
+            .unwrap();
 
         let state_root = node.state_manager.lock().get_state_root();
         let block = crate::core::Block::new(vec![], 0, vec![tx], 0, 0, 0, node.node_id, state_root);

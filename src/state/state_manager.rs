@@ -1,5 +1,5 @@
 use crate::core::transaction::Address;
-use crate::state::state_tree::{SparseMerkleTree, Account};
+use crate::state::state_tree::{Account, SparseMerkleTree};
 
 // bring serde traits into scope for serialization
 
@@ -21,7 +21,10 @@ impl StateManager {
         // Initialize the genesis wallet and emission tracker in state
         // These accounts are created once and remain persistent.
         state_tree.update_account(GENESIS_WALLET, Account::new(0, 0));
-        state_tree.update_account(EMISSION_STATE_ACCOUNT, Account::new(crate::consensus::mining::CTS_GENESIS_ALLOCATION, 0));
+        state_tree.update_account(
+            EMISSION_STATE_ACCOUNT,
+            Account::new(crate::consensus::mining::CTS_GENESIS_ALLOCATION, 0),
+        );
 
         let current_state_root = state_tree.calculate_root();
         Self {
@@ -36,16 +39,29 @@ impl StateManager {
     pub fn initialize_tokenomics(&mut self) {
         // Genesis allocation: 100M CTS to the genesis wallet
         if self.state_tree.get_account(&GENESIS_WALLET).is_none() {
-            self.state_tree.update_account(GENESIS_WALLET, Account::new(0, 0));
+            self.state_tree
+                .update_account(GENESIS_WALLET, Account::new(0, 0));
         }
-        let genesis_account = self.state_tree.get_account(&GENESIS_WALLET).cloned().unwrap();
+        let genesis_account = self
+            .state_tree
+            .get_account(&GENESIS_WALLET)
+            .cloned()
+            .unwrap();
         if genesis_account.balance == 0 {
-            self.state_tree.update_account(GENESIS_WALLET, Account::new(100_000_000, genesis_account.nonce));
+            self.state_tree.update_account(
+                GENESIS_WALLET,
+                Account::new(100_000_000, genesis_account.nonce),
+            );
         }
 
         // Ensure emission tracker exists
-        if self.state_tree.get_account(&EMISSION_STATE_ACCOUNT).is_none() {
-            self.state_tree.update_account(EMISSION_STATE_ACCOUNT, Account::new(0, 0));
+        if self
+            .state_tree
+            .get_account(&EMISSION_STATE_ACCOUNT)
+            .is_none()
+        {
+            self.state_tree
+                .update_account(EMISSION_STATE_ACCOUNT, Account::new(0, 0));
         }
 
         self.current_state_root = self.state_tree.calculate_root();
@@ -66,7 +82,9 @@ impl StateManager {
         }
 
         // Ensure we never exceed the mining supply cap.
-        let mut acc = self.state_tree.get_account(&EMISSION_STATE_ACCOUNT)
+        let mut acc = self
+            .state_tree
+            .get_account(&EMISSION_STATE_ACCOUNT)
             .cloned()
             .unwrap_or(Account::new(0, 0));
         let remaining = crate::consensus::mining::CTS_MINING_SUPPLY.saturating_sub(acc.balance);
@@ -93,11 +111,13 @@ impl StateManager {
         total
     }
 
-
     /// Apply a transaction and charge its associated gas fee.  For simple
     /// transfers we assume the full gas limit is consumed; more accurate
     /// accounting is handled by `ContractExecutor` when executing contracts.
-    pub fn apply_transaction(&mut self, tx: &crate::core::transaction::Transaction) -> Result<(), String> {
+    pub fn apply_transaction(
+        &mut self,
+        tx: &crate::core::transaction::Transaction,
+    ) -> Result<(), String> {
         use crate::core::transaction::TxPayload;
 
         // fee = gas_limit * gas_price (overflow shouldn't realistically happen)
@@ -106,11 +126,21 @@ impl StateManager {
             TxPayload::Transfer { to, amount } => {
                 self.apply_transfer(tx.from, *to, *amount, tx.nonce, fee)
             }
-            TxPayload::Coinbase { to, amount, height: _, blue_score: _ } => {
+            TxPayload::Coinbase {
+                to,
+                amount,
+                height: _,
+                blue_score: _,
+            } => {
                 // Mint new supply to miner and track emitted supply
-                let miner_account = self.state_tree.get_account(to).cloned().unwrap_or(Account::new(0, 0));
+                let miner_account = self
+                    .state_tree
+                    .get_account(to)
+                    .cloned()
+                    .unwrap_or(Account::new(0, 0));
                 let new_balance = miner_account.balance.saturating_add(*amount);
-                self.state_tree.update_account(*to, Account::new(new_balance, miner_account.nonce));
+                self.state_tree
+                    .update_account(*to, Account::new(new_balance, miner_account.nonce));
 
                 // Track emitted supply for total supply calculations
                 self.add_emitted_supply(*amount);
@@ -128,20 +158,32 @@ impl StateManager {
         }
     }
 
-    fn apply_transfer(&mut self, from: crate::core::transaction::Address, to: crate::core::transaction::Address, amount: u64, nonce: u64, fee: u64) -> Result<(), String> {
+    fn apply_transfer(
+        &mut self,
+        from: crate::core::transaction::Address,
+        to: crate::core::transaction::Address,
+        amount: u64,
+        nonce: u64,
+        fee: u64,
+    ) -> Result<(), String> {
         // Validate transaction
         if amount == 0 {
             return Err("Amount must be greater than 0".to_string());
         }
 
         // Get sender account
-        let sender_account = self.state_tree.get_account(&from)
+        let sender_account = self
+            .state_tree
+            .get_account(&from)
             .cloned()
             .unwrap_or(Account::new(0, 0));
 
         // Check nonce
         if sender_account.nonce != nonce {
-            return Err(format!("Invalid nonce: expected {}, got {}", sender_account.nonce, nonce));
+            return Err(format!(
+                "Invalid nonce: expected {}, got {}",
+                sender_account.nonce, nonce
+            ));
         }
 
         // Check balance (must cover amount + fee)
@@ -157,7 +199,9 @@ impl StateManager {
         self.state_tree.update_account(from, new_sender_account);
 
         // Get receiver account
-        let receiver_account = self.state_tree.get_account(&to)
+        let receiver_account = self
+            .state_tree
+            .get_account(&to)
             .cloned()
             .unwrap_or(Account::new(0, 0));
 
@@ -176,7 +220,10 @@ impl StateManager {
     /// nothing because individual transactions already mutate state.  We'll
     /// keep it for compatibility but it may also credit miner rewards and fees
     /// in the future.
-    pub fn apply_block(&mut self, _transactions: &[crate::core::transaction::Transaction]) -> Result<(), String> {
+    pub fn apply_block(
+        &mut self,
+        _transactions: &[crate::core::transaction::Transaction],
+    ) -> Result<(), String> {
         Ok(())
     }
 
@@ -195,11 +242,17 @@ impl StateManager {
 
     /// Deduct a fee from an account.  Returns an error if the account does not
     /// have sufficient balance.
-    pub fn deduct_fee(&mut self, from: crate::core::transaction::Address, fee: u64) -> Result<(), String> {
+    pub fn deduct_fee(
+        &mut self,
+        from: crate::core::transaction::Address,
+        fee: u64,
+    ) -> Result<(), String> {
         if fee == 0 {
             return Ok(());
         }
-        let account = self.state_tree.get_account(&from)
+        let account = self
+            .state_tree
+            .get_account(&from)
             .cloned()
             .unwrap_or(Account::new(0, 0));
         if account.balance < fee {
@@ -215,7 +268,11 @@ impl StateManager {
     /// Credit an account with newly minted tokens (e.g. mining reward or gas
     /// fees).  This is equivalent to a transfer from the implicit genesis
     /// account.
-    pub fn credit_account(&mut self, to: crate::core::transaction::Address, amount: u64) -> Result<(), String> {
+    pub fn credit_account(
+        &mut self,
+        to: crate::core::transaction::Address,
+        amount: u64,
+    ) -> Result<(), String> {
         if amount == 0 {
             return Ok(());
         }
@@ -226,7 +283,9 @@ impl StateManager {
             return Err("Cannot mint beyond maximum supply".to_string());
         }
 
-        let account = self.state_tree.get_account(&to)
+        let account = self
+            .state_tree
+            .get_account(&to)
             .cloned()
             .unwrap_or(Account::new(0, 0));
         let new_balance = account.balance + amount;
@@ -262,7 +321,7 @@ impl StateManager {
         pruner: &mut crate::storage::pruning::RollingWindowPruner,
     ) {
         // the pruner uses this snapshot internally
-        pruner.maybe_prune(current_height, self);
+        let _ = pruner.maybe_prune(current_height, self);
     }
 
     /// Rebuild entire state by replaying transactions from a set of blocks.
@@ -286,10 +345,16 @@ impl StateManager {
 mod tests {
     use super::*;
     use crate::Transaction;
-    use secp256k1::{Secp256k1, SecretKey};
-    use rand::{Rng, thread_rng};
+    use secp256k1::SecretKey;
 
-    fn create_signed_transaction(from: Address, to: Address, amount: u64, nonce: u64, private_key: &SecretKey) -> Transaction {
+    #[allow(dead_code)]
+    fn create_signed_transaction(
+        from: Address,
+        to: Address,
+        amount: u64,
+        nonce: u64,
+        private_key: &SecretKey,
+    ) -> Transaction {
         let mut tx = Transaction::new(from, to, amount, nonce, 21000, 1);
         tx.sign(private_key).unwrap();
         tx
@@ -301,13 +366,15 @@ mod tests {
         let sender: Address = [1; 20];
         let receiver: Address = [2; 20];
 
-        mgr.state_tree.update_account(sender, crate::state::state_tree::Account::new(1000, 0));
+        mgr.state_tree
+            .update_account(sender, crate::state::state_tree::Account::new(1000, 0));
         let tx = Transaction::new_transfer(sender, receiver, 100, 0, 21000, 2);
         // apply_transaction will deduct amount + fee (21000*2)
         assert!(mgr.apply_transaction(&tx).is_err()); // not enough for fee
 
         // give enough balance
-        mgr.state_tree.update_account(sender, crate::state::state_tree::Account::new(50000, 0));
+        mgr.state_tree
+            .update_account(sender, crate::state::state_tree::Account::new(50000, 0));
         assert!(mgr.apply_transaction(&tx).is_ok());
         let acc_sender = mgr.get_account(&sender).unwrap();
         let acc_rec = mgr.get_account(&receiver).unwrap();
@@ -319,7 +386,8 @@ mod tests {
     fn test_fee_and_credit() {
         let mut mgr = StateManager::new();
         let addr: Address = [3; 20];
-        mgr.state_tree.update_account(addr, crate::state::state_tree::Account::new(1000, 0));
+        mgr.state_tree
+            .update_account(addr, crate::state::state_tree::Account::new(1000, 0));
 
         // deduct fee
         assert!(mgr.deduct_fee(addr, 200).is_ok());

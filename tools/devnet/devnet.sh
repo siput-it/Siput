@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Cytah-Speed Devnet Tools
+# Siput Devnet Tools
 # Local development network management
 
 set -e
@@ -55,7 +55,7 @@ setup_devnet_dir() {
 # Generate devnet configuration
 generate_config() {
     cat > "$CONFIG_FILE" << EOF
-# Cytah-Speed Devnet Configuration
+# Siput Devnet Configuration
 [network]
 listen_addr = "/ip4/127.0.0.1/tcp/0"
 bootstrap_peers = []
@@ -80,24 +80,24 @@ EOF
 
 # Start devnet
 start_devnet() {
-    log_info "Starting Cytah-Speed devnet..."
+    log_info "Starting Siput devnet..."
 
     # Check if already running
-    if pgrep -f "cytah.*devnet" > /dev/null; then
+    if pgrep -f "siput.*devnet" > /dev/null; then
         log_warning "Devnet appears to already be running"
         return 1
     fi
 
     # Build the project if needed
-    if [ ! -f "$PROJECT_ROOT/target/release/cytah" ]; then
-        log_info "Building Cytah-Speed..."
+    if [ ! -f "$PROJECT_ROOT/target/release/siput" ]; then
+        log_info "Building Siput..."
         cd "$PROJECT_ROOT"
         cargo build --release
     fi
 
     # Start the node
     cd "$PROJECT_ROOT"
-    nohup ./target/release/cytah --config "$CONFIG_FILE" > "$DEVNET_DIR/node.log" 2>&1 &
+    nohup ./target/release/siput --config "$CONFIG_FILE" > "$DEVNET_DIR/node.log" 2>&1 &
     echo $! > "$DEVNET_DIR/node.pid"
 
     log_success "Devnet started with PID $(cat "$DEVNET_DIR/node.pid")"
@@ -205,7 +205,7 @@ EOF
 
         # Start the node
         cd "$PROJECT_ROOT"
-        nohup ./target/release/cytah --config "$config_file" > "$DEVNET_DIR/node$i.log" 2>&1 &
+        nohup ./target/release/siput --config "$config_file" > "$DEVNET_DIR/node$i.log" 2>&1 &
         echo $! > "$DEVNET_DIR/node$i.pid"
 
         log_success "Started test node $i (PID: $(cat "$DEVNET_DIR/node$i.pid"), RPC: http://127.0.0.1:$port)"
@@ -233,7 +233,7 @@ stop_test_nodes() {
 # Show usage
 usage() {
     cat << EOF
-Cytah-Speed Devnet Tools
+Siput Devnet Tools
 
 USAGE:
     $0 <command> [options]

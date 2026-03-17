@@ -1,9 +1,10 @@
-use crate::core::{Block, BlockHash};
-use std::collections::{BTreeMap, HashSet, HashMap, BTreeSet};
-use std::sync::Arc;
+use crate::core::BlockHash;
 use parking_lot::RwLock;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 /// Interval tree node for reachability queries
+#[allow(dead_code)]
 #[derive(Debug)]
 struct IntervalNode {
     /// Block hash this node represents
@@ -21,6 +22,7 @@ struct IntervalNode {
 }
 
 /// Anticone cache entry
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 struct AnticoneEntry {
     /// The anticone set
@@ -32,16 +34,17 @@ struct AnticoneEntry {
 }
 
 /// Virtual Selected Parent (VSP) information
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
-struct VirtualSelectedParent {
+pub struct VirtualSelectedParent {
     /// The VSP block hash
-    block_hash: BlockHash,
+    pub block_hash: BlockHash,
     /// Height of VSP
-    height: u64,
+    pub height: u64,
     /// Score of VSP
-    score: u64,
+    pub score: u64,
     /// Blue score (for finality calculation)
-    blue_score: u64,
+    pub blue_score: u64,
 }
 
 /// Advanced GHOSTDAG finality engine with reachability optimization
@@ -125,7 +128,11 @@ impl FinalityEngine {
     }
 
     /// Build interval tree for efficient reachability queries
-    fn build_interval_tree(&self, ordering: &[BlockHash], dag: &crate::dag::blockdag::BlockDAG) -> Result<(), String> {
+    fn build_interval_tree(
+        &self,
+        ordering: &[BlockHash],
+        dag: &crate::dag::blockdag::BlockDAG,
+    ) -> Result<(), String> {
         if ordering.is_empty() {
             return Ok(());
         }
@@ -136,7 +143,8 @@ impl FinalityEngine {
         let mut scores = HashMap::new();
 
         for (index, block_hash) in ordering.iter().enumerate() {
-            let height = dag.get_block_height(block_hash)
+            let height = dag
+                .get_block_height(block_hash)
                 .ok_or_else(|| format!("Block height not found for {:?}", block_hash))?;
             let score = index as u64;
 
@@ -175,7 +183,8 @@ impl FinalityEngine {
         let mid = nodes.len() / 2;
         let node = nodes.swap_remove(mid);
 
-        let (left_nodes, right_nodes) = nodes.into_iter()
+        let (left_nodes, right_nodes) = nodes
+            .into_iter()
             .partition::<Vec<_>, _>(|n| n.height < node.height);
 
         let mut tree_node = Box::new(node);
@@ -234,7 +243,11 @@ impl FinalityEngine {
     }
 
     /// Find node in interval tree
-    fn find_node<'a>(&self, tree: &'a Box<IntervalNode>, target: &BlockHash) -> Option<&'a IntervalNode> {
+    fn find_node<'a>(
+        &self,
+        tree: &'a Box<IntervalNode>,
+        target: &BlockHash,
+    ) -> Option<&'a IntervalNode> {
         if tree.block_hash == *target {
             return Some(tree);
         }
@@ -255,7 +268,10 @@ impl FinalityEngine {
     }
 
     /// Compute virtual selected parents for the DAG
-    fn compute_virtual_selected_parents(&self, dag: &crate::dag::blockdag::BlockDAG) -> Result<(), String> {
+    fn compute_virtual_selected_parents(
+        &self,
+        dag: &crate::dag::blockdag::BlockDAG,
+    ) -> Result<(), String> {
         let mut vsp_cache = HashMap::new();
 
         // For each block, compute its virtual selected parent
@@ -269,9 +285,14 @@ impl FinalityEngine {
     }
 
     /// Compute virtual selected parent for a single block
-    fn compute_single_vsp(&self, block_hash: &BlockHash, dag: &crate::dag::blockdag::BlockDAG) -> Result<VirtualSelectedParent, String> {
+    fn compute_single_vsp(
+        &self,
+        block_hash: &BlockHash,
+        dag: &crate::dag::blockdag::BlockDAG,
+    ) -> Result<VirtualSelectedParent, String> {
         // Get block's parents
-        let parents = dag.get_block_parents(block_hash)
+        let parents = dag
+            .get_block_parents(block_hash)
             .ok_or_else(|| format!("Parents not found for block {:?}", block_hash))?;
 
         if parents.is_empty() {
@@ -297,9 +318,15 @@ impl FinalityEngine {
         }
 
         let selected_parent = best_parent.unwrap_or(parents[0]);
-        let height = dag.get_block_height(&selected_parent)
+        let height = dag
+            .get_block_height(&selected_parent)
             .ok_or("Selected parent height not found")?;
-        let score = self.block_scores.read().get(&selected_parent).copied().unwrap_or(0);
+        let score = self
+            .block_scores
+            .read()
+            .get(&selected_parent)
+            .copied()
+            .unwrap_or(0);
 
         Ok(VirtualSelectedParent {
             block_hash: selected_parent,
@@ -310,14 +337,19 @@ impl FinalityEngine {
     }
 
     /// Get blue score for a block (used in finality calculation)
-    fn get_blue_score(&self, block_hash: &BlockHash, dag: &crate::dag::blockdag::BlockDAG) -> Result<u64, String> {
+    fn get_blue_score(
+        &self,
+        block_hash: &BlockHash,
+        dag: &crate::dag::blockdag::BlockDAG,
+    ) -> Result<u64, String> {
         // Check cache first
         if let Some(&score) = self.blue_scores.read().get(block_hash) {
             return Ok(score);
         }
 
         // Compute blue score based on GHOSTDAG blue set
-        let blue_set = dag.get_blue_set(block_hash)
+        let blue_set = dag
+            .get_blue_set(block_hash)
             .ok_or_else(|| format!("Blue set not found for block {:?}", block_hash))?;
 
         let score = blue_set.len() as u64;
@@ -329,7 +361,10 @@ impl FinalityEngine {
     }
 
     /// Calculate score-based probabilistic finality
-    fn calculate_score_based_finality(&self, dag: &crate::dag::blockdag::BlockDAG) -> Result<(), String> {
+    fn calculate_score_based_finality(
+        &self,
+        dag: &crate::dag::blockdag::BlockDAG,
+    ) -> Result<(), String> {
         let mut finalized = BTreeMap::new();
         let scores = self.block_scores.read();
 
@@ -342,8 +377,14 @@ impl FinalityEngine {
         // Mark blocks as finalized based on score threshold
         for (block_hash, score) in scores.iter() {
             if *score <= finality_threshold {
-                let height = self.block_heights.read().get(block_hash).copied().unwrap_or(0);
-                finalized.entry(height)
+                let height = self
+                    .block_heights
+                    .read()
+                    .get(block_hash)
+                    .copied()
+                    .unwrap_or(0);
+                finalized
+                    .entry(height)
                     .or_insert_with(HashSet::new)
                     .insert(*block_hash);
             }
@@ -354,7 +395,11 @@ impl FinalityEngine {
     }
 
     /// Calculate finality threshold with k-cluster grinding protection
-    fn calculate_finality_threshold(&self, head_score: u64, dag: &crate::dag::blockdag::BlockDAG) -> Result<u64, String> {
+    fn calculate_finality_threshold(
+        &self,
+        head_score: u64,
+        _dag: &crate::dag::blockdag::BlockDAG,
+    ) -> Result<u64, String> {
         // Use k-cluster protection: require score difference > k
         let threshold = head_score.saturating_sub(self.k as u64);
 
@@ -366,7 +411,11 @@ impl FinalityEngine {
     }
 
     /// Compute anticone of a block with caching
-    pub fn get_anticone(&self, block_hash: &BlockHash, dag: &crate::dag::blockdag::BlockDAG) -> Result<HashSet<BlockHash>, String> {
+    pub fn get_anticone(
+        &self,
+        block_hash: &BlockHash,
+        dag: &crate::dag::blockdag::BlockDAG,
+    ) -> Result<HashSet<BlockHash>, String> {
         // Check cache first
         let cache_key = *block_hash;
         {
@@ -407,10 +456,18 @@ impl FinalityEngine {
     }
 
     /// Compute anticone of a block
-    fn compute_anticone(&self, block_hash: &BlockHash, dag: &crate::dag::blockdag::BlockDAG) -> Result<HashSet<BlockHash>, String> {
+    fn compute_anticone(
+        &self,
+        block_hash: &BlockHash,
+        dag: &crate::dag::blockdag::BlockDAG,
+    ) -> Result<HashSet<BlockHash>, String> {
         let mut anticone = HashSet::new();
-        let block_height = self.block_heights.read().get(block_hash)
-            .copied().ok_or("Block height not found")?;
+        let block_height = self
+            .block_heights
+            .read()
+            .get(block_hash)
+            .copied()
+            .ok_or("Block height not found")?;
 
         // Get all blocks at same or higher heights that don't descend from this block
         for other_hash in dag.get_all_block_hashes() {
@@ -418,8 +475,12 @@ impl FinalityEngine {
                 continue;
             }
 
-            let other_height = self.block_heights.read().get(&other_hash)
-                .copied().unwrap_or(0);
+            let other_height = self
+                .block_heights
+                .read()
+                .get(&other_hash)
+                .copied()
+                .unwrap_or(0);
 
             if other_height >= block_height {
                 // Check if other block is in the future cone of this block
@@ -441,7 +502,7 @@ impl FinalityEngine {
     /// Get finality confidence score (0.0 to 1.0)
     pub fn get_finality_confidence(&self, block_hash: &BlockHash) -> f64 {
         let scores = self.block_scores.read();
-        let heights = self.block_heights.read();
+        let _heights = self.block_heights.read();
 
         let block_score = match scores.get(block_hash) {
             Some(&score) => score,
@@ -461,7 +522,10 @@ impl FinalityEngine {
     }
 
     /// Get virtual selected parent for a block
-    pub fn get_virtual_selected_parent(&self, block_hash: &BlockHash) -> Option<VirtualSelectedParent> {
+    pub fn get_virtual_selected_parent(
+        &self,
+        block_hash: &BlockHash,
+    ) -> Option<VirtualSelectedParent> {
         self.vsp_cache.read().get(block_hash).cloned()
     }
 
@@ -502,9 +566,7 @@ impl FinalityEngine {
         let vsp_cache = self.vsp_cache.read();
         let finalized = self.finalized_blocks.read();
 
-        let total_finalized = finalized.values()
-            .map(|set| set.len())
-            .sum();
+        let total_finalized = finalized.values().map(|set| set.len()).sum();
 
         FinalityStats {
             interval_tree_built: self.interval_tree.read().is_some(),
@@ -531,15 +593,23 @@ pub struct FinalityStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::Block;
     use crate::dag::blockdag::BlockDAG;
 
     fn create_test_blocks() -> Vec<Block> {
-        (1u8..=10u8)
-            .map(|i| {
-                let parents = if i == 1 { vec![] } else { vec![[i-1; 32]] };
-                Block::new(parents, 1000 + i as u64, vec![], 0, 0, 0, [0;20], [0;32])
-            })
-            .collect()
+        let mut blocks: Vec<Block> = Vec::new();
+
+        for i in 1u8..=10u8 {
+            let parents = if i == 1 {
+                vec![]
+            } else {
+                vec![blocks[(i - 2) as usize].hash]
+            };
+            let block = Block::new(parents, 1000 + i as u64, vec![], 0, 0, 0, [0; 20], [0; 32]);
+            blocks.push(block);
+        }
+
+        blocks
     }
 
     fn create_test_dag() -> BlockDAG {
@@ -582,7 +652,8 @@ mod tests {
 
         // Test some blocks are finalized
         let blocks = create_test_blocks();
-        let finalized_count = blocks.iter()
+        let finalized_count = blocks
+            .iter()
             .filter(|block| engine.is_finalized(&block.hash))
             .count();
 

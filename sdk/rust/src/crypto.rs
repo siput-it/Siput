@@ -1,6 +1,6 @@
 use rand::rngs::OsRng;
-use sha2::{Digest, Sha256};
 use secp256k1::{Message, PublicKey, Secp256k1, SecretKey};
+use sha2::{Digest, Sha256};
 
 use crate::errors::SdkError;
 
@@ -23,10 +23,13 @@ impl Keypair {
     /// Import from a 32-byte secret key
     pub fn from_secret_bytes(bytes: &[u8]) -> Result<Self, SdkError> {
         if bytes.len() != 32 {
-            return Err(SdkError::CryptoError("Secret key must be 32 bytes".to_string()));
+            return Err(SdkError::CryptoError(
+                "Secret key must be 32 bytes".to_string(),
+            ));
         }
         let secp = Secp256k1::new();
-        let secret = SecretKey::from_slice(bytes).map_err(|e| SdkError::CryptoError(e.to_string()))?;
+        let secret =
+            SecretKey::from_slice(bytes).map_err(|e| SdkError::CryptoError(e.to_string()))?;
         let public = PublicKey::from_secret_key(&secp, &secret);
         Ok(Self { secret, public })
     }
@@ -41,7 +44,7 @@ impl Keypair {
         self.public.serialize()
     }
 
-    /// Derive the wallet address used by Cytah-Speed from the public key.
+    /// Derive the wallet address used by Siput from the public key.
     /// This matches the address derivation used in Transaction::validate_basic.
     pub fn derive_address(&self) -> [u8; 20] {
         // The system takes SHA256 over the uncompressed public key (skipping the 0x04 prefix)
@@ -56,7 +59,8 @@ impl Keypair {
     pub fn sign(&self, data: &[u8]) -> Result<Vec<u8>, SdkError> {
         let secp = Secp256k1::new();
         let digest = Sha256::digest(data);
-        let msg = Message::from_digest_slice(&digest).map_err(|e| SdkError::CryptoError(e.to_string()))?;
+        let msg = Message::from_digest_slice(&digest)
+            .map_err(|e| SdkError::CryptoError(e.to_string()))?;
         let sig = secp.sign_ecdsa_recoverable(&msg, &self.secret);
         let (rec_id, sig_bytes) = sig.serialize_compact();
         let mut output = Vec::with_capacity(65);
@@ -68,16 +72,20 @@ impl Keypair {
     /// Verify signature against message digest and expected public key
     pub fn verify(&self, data: &[u8], signature: &[u8]) -> Result<bool, SdkError> {
         if signature.len() != 65 {
-            return Err(SdkError::CryptoError("Signature must be 65 bytes".to_string()));
+            return Err(SdkError::CryptoError(
+                "Signature must be 65 bytes".to_string(),
+            ));
         }
         let secp = Secp256k1::new();
         let digest = Sha256::digest(data);
-        let msg = Message::from_digest_slice(&digest).map_err(|e| SdkError::CryptoError(e.to_string()))?;
+        let msg = Message::from_digest_slice(&digest)
+            .map_err(|e| SdkError::CryptoError(e.to_string()))?;
         let rec_id = secp256k1::ecdsa::RecoveryId::from_i32(signature[64] as i32)
             .map_err(|e| SdkError::CryptoError(e.to_string()))?;
         let sig = secp256k1::ecdsa::RecoverableSignature::from_compact(&signature[0..64], rec_id)
             .map_err(|e| SdkError::CryptoError(e.to_string()))?;
-        let recovered = secp.recover_ecdsa(&msg, &sig)
+        let recovered = secp
+            .recover_ecdsa(&msg, &sig)
             .map_err(|e| SdkError::CryptoError(e.to_string()))?;
         Ok(recovered == self.public)
     }

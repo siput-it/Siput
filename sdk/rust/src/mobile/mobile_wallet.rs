@@ -1,7 +1,7 @@
-use crate::wallet::Wallet;
-use crate::transaction::TransactionBuilder;
 use crate::errors::SdkError;
-use cytah_core::{Address, Transaction as CoreTransaction};
+use crate::transaction::TransactionBuilder;
+use crate::wallet::Wallet;
+use siput_core::Address;
 
 /// Mobile-optimized wallet with lightweight operations
 pub struct MobileWallet {
@@ -34,8 +34,11 @@ impl MobileWallet {
     }
 
     /// Get balance (requires mobile client)
-    pub async fn get_balance(&self, client: &crate::mobile::mobile_client::MobileClient) -> Result<crate::client::Balance, SdkError> {
-        client.get_balance(self.wallet.address).await
+    pub async fn get_balance(
+        &self,
+        client: &crate::mobile::mobile_client::MobileClient,
+    ) -> Result<crate::client::Balance, SdkError> {
+        client.get_balance(&self.wallet.address).await
     }
 
     /// Send tokens (convenience method)

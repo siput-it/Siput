@@ -1,9 +1,9 @@
 /**
- * Cytah-Speed Wallet Bridge
+ * Siput Wallet Bridge
  * Browser wallet integration for dApps
  */
 
-class CytahWalletBridge {
+class SiputWalletBridge {
     constructor(provider) {
         this.provider = provider;
         this.connectedWallet = null;
@@ -18,15 +18,15 @@ class CytahWalletBridge {
             throw new Error('Wallet bridge only works in browser environment');
         }
 
-        // Check for Cytah-Speed wallet extension
-        if (!window.cytahWallet) {
-            throw new Error('Cytah-Speed wallet extension not found. Please install the Cytah-Speed wallet.');
+        // Check for Siput wallet extension
+        if (!window.siputWallet) {
+            throw new Error('Siput wallet extension not found. Please install the Siput wallet.');
         }
 
         try {
             // Request wallet connection
-            const result = await window.cytahWallet.connect();
-            this.connectedWallet = window.cytahWallet;
+            const result = await window.siputWallet.connect();
+            this.connectedWallet = window.siputWallet;
             this.accounts = result.accounts || [];
 
             return {
@@ -181,7 +181,7 @@ function getWalletBridge(provider = null) {
         if (!provider) {
             throw new Error('Provider required for first wallet bridge creation');
         }
-        globalWalletBridge = new CytahWalletBridge(provider);
+        globalWalletBridge = new SiputWalletBridge(provider);
     }
     return globalWalletBridge;
 }
@@ -189,12 +189,12 @@ function getWalletBridge(provider = null) {
 // Export for different environments
 if (typeof module !== 'undefined' && module.exports) {
     // Node.js
-    module.exports = { CytahWalletBridge, getWalletBridge };
+    module.exports = { SiputWalletBridge, getWalletBridge };
 } else if (typeof define === 'function' && define.amd) {
     // AMD
-    define([], function() { return { CytahWalletBridge, getWalletBridge }; });
+    define([], function() { return { SiputWalletBridge, getWalletBridge }; });
 } else if (typeof window !== 'undefined') {
     // Browser global
-    window.CytahWalletBridge = CytahWalletBridge;
-    window.getCytahWalletBridge = getWalletBridge;
+    window.SiputWalletBridge = SiputWalletBridge;
+    window.getSiputWalletBridge = getWalletBridge;
 }

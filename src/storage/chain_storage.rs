@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use rocksdb::{ColumnFamilyDescriptor, Options, DB};
-use serde::{Deserialize, Serialize};
 
 use crate::core::{Block, BlockHash};
 use crate::state::state_manager::StateManager;
@@ -48,14 +47,23 @@ impl ChainStorage {
             None => return true,
         };
 
-        self.db.iterator_cf(cf, rocksdb::IteratorMode::Start).next().is_none()
+        self.db
+            .iterator_cf(cf, rocksdb::IteratorMode::Start)
+            .next()
+            .is_none()
     }
 
     /// Store a block in the chain storage.
     pub fn put_block(&self, block: &Block) -> Result<(), String> {
-        let cf = self.db.cf_handle(BLOCKS_CF).ok_or("Blocks column family missing")?;
-        let data = bincode::serialize(block).map_err(|e| format!("Failed to serialize block: {}", e))?;
-        self.db.put_cf(cf, &block.hash, data).map_err(|e| format!("Failed to write block: {}", e))
+        let cf = self
+            .db
+            .cf_handle(BLOCKS_CF)
+            .ok_or("Blocks column family missing")?;
+        let data =
+            bincode::serialize(block).map_err(|e| format!("Failed to serialize block: {}", e))?;
+        self.db
+            .put_cf(cf, &block.hash, data)
+            .map_err(|e| format!("Failed to write block: {}", e))
     }
 
     /// Retrieve a block by hash.
@@ -88,9 +96,15 @@ impl ChainStorage {
 
     /// Persist the full state manager.
     pub fn persist_state(&self, state: &StateManager) -> Result<(), String> {
-        let cf = self.db.cf_handle(STATE_CF).ok_or("State column family missing")?;
-        let data = bincode::serialize(state).map_err(|e| format!("Failed to serialize state: {}", e))?;
-        self.db.put_cf(cf, b"state", data).map_err(|e| format!("Failed to write state: {}", e))
+        let cf = self
+            .db
+            .cf_handle(STATE_CF)
+            .ok_or("State column family missing")?;
+        let data =
+            bincode::serialize(state).map_err(|e| format!("Failed to serialize state: {}", e))?;
+        self.db
+            .put_cf(cf, b"state", data)
+            .map_err(|e| format!("Failed to write state: {}", e))
     }
 
     /// Load state manager from storage.
@@ -104,9 +118,15 @@ impl ChainStorage {
 
     /// Persist tips (vector of tip hashes).
     pub fn persist_tips(&self, tips: &[BlockHash]) -> Result<(), String> {
-        let cf = self.db.cf_handle(TIPS_CF).ok_or("Tips column family missing")?;
-        let data = bincode::serialize(tips).map_err(|e| format!("Failed to serialize tips: {}", e))?;
-        self.db.put_cf(cf, b"tips", data).map_err(|e| format!("Failed to write tips: {}", e))
+        let cf = self
+            .db
+            .cf_handle(TIPS_CF)
+            .ok_or("Tips column family missing")?;
+        let data =
+            bincode::serialize(tips).map_err(|e| format!("Failed to serialize tips: {}", e))?;
+        self.db
+            .put_cf(cf, b"tips", data)
+            .map_err(|e| format!("Failed to write tips: {}", e))
     }
 
     /// Load tips stored in DB.
@@ -120,8 +140,13 @@ impl ChainStorage {
 
     /// Persist metadata key/value.
     pub fn put_meta(&self, key: &str, value: &[u8]) -> Result<(), String> {
-        let cf = self.db.cf_handle(META_CF).ok_or("Meta column family missing")?;
-        self.db.put_cf(cf, key.as_bytes(), value).map_err(|e| format!("Failed to write meta: {}", e))
+        let cf = self
+            .db
+            .cf_handle(META_CF)
+            .ok_or("Meta column family missing")?;
+        self.db
+            .put_cf(cf, key.as_bytes(), value)
+            .map_err(|e| format!("Failed to write meta: {}", e))
     }
 
     /// Retrieve metadata.
@@ -135,6 +160,8 @@ impl ChainStorage {
 
     /// Flush the underlying database.
     pub fn flush(&self) -> Result<(), String> {
-        self.db.flush().map_err(|e| format!("Failed to flush RocksDB: {}", e))
+        self.db
+            .flush()
+            .map_err(|e| format!("Failed to flush RocksDB: {}", e))
     }
 }

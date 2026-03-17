@@ -1,9 +1,9 @@
 /**
- * Cytah-Speed Event Management
+ * Siput Event Management
  * Handles real-time event subscriptions and notifications
  */
 
-class CytahEvents {
+class SiputEvents {
     constructor(provider) {
         this.provider = provider;
         this.listeners = new Map();
@@ -104,11 +104,11 @@ class CytahEvents {
 // Export for different environments
 if (typeof module !== 'undefined' && module.exports) {
     // Node.js
-    module.exports = CytahEvents;
+    module.exports = SiputEvents;
 } else if (typeof define === 'function' && define.amd) {
     // AMD
-    define([], function() { return CytahEvents; });
+    define([], function() { return SiputEvents; });
 } else if (typeof window !== 'undefined') {
     // Browser global
-    window.CytahEvents = CytahEvents;
+    window.SiputEvents = SiputEvents;
 }

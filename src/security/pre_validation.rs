@@ -1,8 +1,6 @@
-use std::collections::HashSet;
-use tracing::{debug, warn, error};
-use crate::core::{Transaction, Block};
 use crate::core::transaction::TxPayload;
-use crate::crypto;
+use crate::core::{Block, Transaction};
+use std::collections::HashSet;
 
 /// Pre-validation result
 #[derive(Debug, Clone)]
@@ -87,8 +85,12 @@ impl TransactionPreValidator {
     }
 
     /// Pre-validate multiple transactions
-    pub fn pre_validate_transactions(&self, transactions: &[Transaction]) -> Vec<PreValidationResult> {
-        transactions.iter()
+    pub fn pre_validate_transactions(
+        &self,
+        transactions: &[Transaction],
+    ) -> Vec<PreValidationResult> {
+        transactions
+            .iter()
             .map(|tx| self.pre_validate_transaction(tx))
             .collect()
     }
@@ -98,61 +100,91 @@ impl TransactionPreValidator {
         // Check transaction size
         let tx_size = std::mem::size_of_val(tx);
         if tx_size > self.max_tx_size {
-            return Err(ValidationError::InvalidFormat(
-                format!("Transaction size {} exceeds maximum {}", tx_size, self.max_tx_size)
-            ));
+            return Err(ValidationError::InvalidFormat(format!(
+                "Transaction size {} exceeds maximum {}",
+                tx_size, self.max_tx_size
+            )));
         }
 
         // Check amount based on payload type
         let amount = match &tx.payload {
             TxPayload::Transfer { amount, .. } => *amount,
             TxPayload::Coinbase { amount: _, .. } => {
-                return Err(ValidationError::InvalidFormat("Coinbase tx not allowed in mempool".to_string()));
+                return Err(ValidationError::InvalidFormat(
+                    "Coinbase tx not allowed in mempool".to_string(),
+                ));
             }
             TxPayload::ContractDeploy { .. } => 0, // Deploy can have 0 amount
-            TxPayload::ContractCall { .. } => 0, // Call can have 0 amount
+            TxPayload::ContractCall { .. } => 0,   // Call can have 0 amount
         };
 
         if amount == 0 && matches!(tx.payload, TxPayload::Transfer { .. }) {
-            return Err(ValidationError::InvalidFormat("Transfer transaction amount cannot be zero".to_string()));
+            return Err(ValidationError::InvalidFormat(
+                "Transfer transaction amount cannot be zero".to_string(),
+            ));
         }
 
         // Check gas limit is reasonable
         if tx.gas_limit == 0 {
-            return Err(ValidationError::InvalidFormat("Gas limit cannot be zero".to_string()));
+            return Err(ValidationError::InvalidFormat(
+                "Gas limit cannot be zero".to_string(),
+            ));
         }
 
         // Check addresses are not zero
         if tx.from == [0u8; 20] {
-            return Err(ValidationError::InvalidFormat("From address cannot be zero".to_string()));
+            return Err(ValidationError::InvalidFormat(
+                "From address cannot be zero".to_string(),
+            ));
         }
 
         // Check payload-specific validation
         match &tx.payload {
             TxPayload::Transfer { to, .. } => {
                 if *to == [0u8; 20] {
-                    return Err(ValidationError::InvalidFormat("To address cannot be zero".to_string()));
+                    return Err(ValidationError::InvalidFormat(
+                        "To address cannot be zero".to_string(),
+                    ));
                 }
                 // Check from != to (prevent self-transfers that might be used for DoS)
                 if tx.from == *to {
-                    return Err(ValidationError::InvalidFormat("From and to addresses cannot be the same".to_string()));
+                    return Err(ValidationError::InvalidFormat(
+                        "From and to addresses cannot be the same".to_string(),
+                    ));
                 }
             }
-            TxPayload::Coinbase { amount: _, to: _, height: _, blue_score: _ } => {
+            TxPayload::Coinbase {
+                amount: _,
+                to: _,
+                height: _,
+                blue_score: _,
+            } => {
                 // Coinbase should not reach pre-validation as it's not in mempool
-                return Err(ValidationError::InvalidFormat("Coinbase transactions are not allowed in mempool".to_string()));
+                return Err(ValidationError::InvalidFormat(
+                    "Coinbase transactions are not allowed in mempool".to_string(),
+                ));
             }
             TxPayload::ContractDeploy { wasm_code, .. } => {
                 if wasm_code.is_empty() {
-                    return Err(ValidationError::InvalidFormat("Contract deploy must include WASM code".to_string()));
+                    return Err(ValidationError::InvalidFormat(
+                        "Contract deploy must include WASM code".to_string(),
+                    ));
                 }
             }
-            TxPayload::ContractCall { contract_address, method, .. } => {
+            TxPayload::ContractCall {
+                contract_address,
+                method,
+                ..
+            } => {
                 if *contract_address == [0u8; 20] {
-                    return Err(ValidationError::InvalidFormat("Contract address cannot be zero".to_string()));
+                    return Err(ValidationError::InvalidFormat(
+                        "Contract address cannot be zero".to_string(),
+                    ));
                 }
                 if method.is_empty() {
-                    return Err(ValidationError::InvalidFormat("Contract method cannot be empty".to_string()));
+                    return Err(ValidationError::InvalidFormat(
+                        "Contract method cannot be empty".to_string(),
+                    ));
                 }
             }
         }
@@ -199,7 +231,11 @@ impl TransactionPreValidator {
         }
 
         match &tx.payload {
-            TxPayload::Transfer { to, .. } | TxPayload::ContractCall { contract_address: to, .. } => {
+            TxPayload::Transfer { to, .. }
+            | TxPayload::ContractCall {
+                contract_address: to,
+                ..
+            } => {
                 if self.blacklisted_addresses.contains(to) {
                     return Err(ValidationError::BlacklistedAddress);
                 }
@@ -272,18 +308,20 @@ impl TransactionPreValidator {
             let result = self.pre_validate_transaction(tx);
             if !result.is_valid {
                 for error in result.errors {
-                    all_errors.push(ValidationError::InvalidFormat(
-                        format!("Transaction {}: {:?}", idx, error)
-                    ));
+                    all_errors.push(ValidationError::InvalidFormat(format!(
+                        "Transaction {}: {:?}",
+                        idx, error
+                    )));
                 }
             }
 
             // Check for duplicates within block
             let tx_hash = tx.hash();
             if seen_hashes.contains(&tx_hash) {
-                all_errors.push(ValidationError::InvalidFormat(
-                    format!("Duplicate transaction in block at index {}", idx)
-                ));
+                all_errors.push(ValidationError::InvalidFormat(format!(
+                    "Duplicate transaction in block at index {}",
+                    idx
+                )));
             }
             seen_hashes.insert(tx_hash);
         }
@@ -308,7 +346,10 @@ impl TransactionPreValidator {
                 // Coinbase transactions use no gas
                 gas = 0;
             }
-            TxPayload::ContractDeploy { wasm_code, init_args } => {
+            TxPayload::ContractDeploy {
+                wasm_code,
+                init_args,
+            } => {
                 // Gas for code deployment (16 gas per byte for code, 4 for init args)
                 gas += (wasm_code.len() as u64) * 16;
                 gas += (init_args.len() as u64) * 4;
@@ -326,9 +367,9 @@ impl TransactionPreValidator {
 impl Default for TransactionPreValidator {
     fn default() -> Self {
         Self::new(
-            8_000_000,  // max gas limit
+            8_000_000,     // max gas limit
             1_000_000_000, // min gas price (1 gwei)
-            128 * 1024, // max tx size (128KB)
+            128 * 1024,    // max tx size (128KB)
         )
     }
 }
@@ -336,8 +377,7 @@ impl Default for TransactionPreValidator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use secp256k1::{Secp256k1, SecretKey, PublicKey};
-    use sha3::{Digest, Keccak256};
+    use secp256k1::{PublicKey, Secp256k1, SecretKey};
 
     fn create_test_transaction(amount: u64, nonce: u64) -> Transaction {
         let secp = Secp256k1::new();
@@ -371,11 +411,14 @@ mod tests {
     #[test]
     fn test_zero_amount() {
         let validator = TransactionPreValidator::default();
-        let mut tx = create_test_transaction(0, 0);
+        let tx = create_test_transaction(0, 0);
 
         let result = validator.pre_validate_transaction(&tx);
         assert!(!result.is_valid);
-        assert!(matches!(result.errors[0], ValidationError::InvalidFormat(_)));
+        assert!(matches!(
+            result.errors[0],
+            ValidationError::InvalidFormat(_)
+        ));
     }
 
     #[test]
@@ -389,7 +432,10 @@ mod tests {
 
         let result = validator.pre_validate_transaction(&tx);
         assert!(!result.is_valid);
-        assert!(matches!(result.errors[0], ValidationError::InvalidFormat(_)));
+        assert!(matches!(
+            result.errors[0],
+            ValidationError::InvalidFormat(_)
+        ));
     }
 
     #[test]
@@ -400,7 +446,10 @@ mod tests {
 
         let result = validator.pre_validate_transaction(&tx);
         assert!(!result.is_valid);
-        assert!(matches!(result.errors[0], ValidationError::GasLimitExceeded));
+        assert!(matches!(
+            result.errors[0],
+            ValidationError::GasLimitExceeded
+        ));
     }
 
     #[test]
@@ -419,7 +468,10 @@ mod tests {
         // Second time should be duplicate
         let result2 = validator.pre_validate_transaction(&tx);
         assert!(!result2.is_valid);
-        assert!(matches!(result2.errors[0], ValidationError::DuplicateTransaction));
+        assert!(matches!(
+            result2.errors[0],
+            ValidationError::DuplicateTransaction
+        ));
     }
 
     #[test]
@@ -432,16 +484,19 @@ mod tests {
 
         let result = validator.pre_validate_transaction(&tx);
         assert!(!result.is_valid);
-        assert!(matches!(result.errors[0], ValidationError::BlacklistedAddress));
+        assert!(matches!(
+            result.errors[0],
+            ValidationError::BlacklistedAddress
+        ));
     }
 
     #[test]
     fn test_gas_estimation() {
         let validator = TransactionPreValidator::default();
         let mut tx = create_test_transaction(100, 0);
-        tx.payload = TxPayload::ContractDeploy { 
-            wasm_code: vec![1, 2, 3, 0, 0], 
-            init_args: vec![] 
+        tx.payload = TxPayload::ContractDeploy {
+            wasm_code: vec![1, 2, 3, 0, 0],
+            init_args: vec![],
         };
 
         let gas = validator.estimate_gas_usage(&tx);

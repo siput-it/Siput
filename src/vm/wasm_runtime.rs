@@ -1,5 +1,5 @@
-use wasmtime::*;
 use anyhow::Result;
+use wasmtime::*;
 
 /// Shared state passed to host functions inside the Wasm runtime.
 pub trait Storage: Send + Sync + std::any::Any {
@@ -17,8 +17,8 @@ impl Clone for Box<dyn Storage> {
 
 /// Shared state passed to host functions inside the Wasm runtime.
 pub struct RuntimeState {
-    pub contract_address: [u8;20],
-    pub caller: [u8;20],
+    pub contract_address: [u8; 20],
+    pub caller: [u8; 20],
     pub block_height: u64,
     pub timestamp: u64,
     pub storage: Box<dyn Storage>,
@@ -87,6 +87,8 @@ impl WasmRuntime {
 
         let module = Module::new(&self.engine, bytecode)?;
         let mut store = Store::new(&self.engine, state);
+        // provide fuel for Wasmtime execution so even no-op modules run
+        store.set_fuel(gas_limit)?;
         // install the limiter callback that returns the limiter stored in
         // the runtime state (dereference the Box to the trait object)
         store.limiter(|state| state.memory_limiter.as_mut().unwrap().as_mut());
@@ -119,28 +121,60 @@ impl WasmRuntime {
 
 #[cfg(test)]
 mod tests {
-        use super::*;
-        use wasmtime::{ResourceLimiter, Config};
+    use super::*;
+    use wasmtime::ResourceLimiter;
 
-        #[test]
-        fn test_memory_limiter_rejects_big_growth() {
-            // replicate limiter logic
-            struct TestLimiter { max_pages: u32 }
-            impl ResourceLimiter for TestLimiter {
-                fn memory_growing(&mut self, _current: usize, desired: usize, _maximum: Option<usize>) -> Result<bool, wasmtime::Error> {
-                    Ok(desired <= self.max_pages as usize)
-                }
-                fn table_growing(&mut self, _current: usize, _desired: usize, _maximum: Option<usize>) -> Result<bool, wasmtime::Error> { Ok(true) }
+    #[test]
+    fn test_memory_limiter_rejects_big_growth() {
+        // replicate limiter logic
+        struct TestLimiter {
+            max_pages: u32,
+        }
+        impl ResourceLimiter for TestLimiter {
+            fn memory_growing(
+                &mut self,
+                _current: usize,
+                desired: usize,
+                _maximum: Option<usize>,
+            ) -> Result<bool, wasmtime::Error> {
+                Ok(desired <= self.max_pages as usize)
             }
-            let mut l = TestLimiter { max_pages: 2 };
-            assert!(l.memory_growing(1, 2, None).unwrap());
-            assert!(!l.memory_growing(2, 3, None).unwrap());
+            fn table_growing(
+                &mut self,
+                _current: usize,
+                _desired: usize,
+                _maximum: Option<usize>,
+            ) -> Result<bool, wasmtime::Error> {
+                Ok(true)
+            }
         }
-
-        #[test]
-        fn test_gas_meter_charges() {
-            let mut meter = crate::vm::gas_meter::GasMeter::new(100);
-            assert!(meter.charge(50).is_ok());
-            assert!(meter.charge(60).is_err());
-        }
+        let mut l = TestLimiter { max_pages: 2 };
+        assert!(l.memory_growing(1, 2, None).unwrap());
+        assert!(!l.memory_growing(2, 3, None).unwrap());
     }
+
+    #[test]
+    fn test_gas_meter_charges() {
+        let mut meter = crate::vm::gas_meter::GasMeter::new(100);
+        assert!(meter.charge(50).is_ok());
+        assert!(meter.charge(60).is_err());
+    }
+
+    #[test]
+    fn test_trivial_wasm_execution() {
+        let wasm = wat::parse_str("(module (func (export \"foo\") (nop)))").unwrap();
+        let runtime = WasmRuntime::new();
+        let state = RuntimeState {
+            contract_address: [0u8; 20],
+            caller: [0u8; 20],
+            block_height: 0,
+            timestamp: 0,
+            storage: Box::new(crate::contracts::contract_storage::ContractStorage::new("test_storage_wasm_runtime")),
+            gas_meter: crate::vm::gas_meter::GasMeter::new(1000),
+            memory_limiter: None,
+        };
+        let (mut store, instance) = runtime.instantiate_contract(&wasm, state, 1000).unwrap();
+        let result = runtime.call_function(&mut store, &instance, "foo", &[]);
+        assert!(result.is_ok(), "WASM call failed: {:?}", result.err());
+    }
+}

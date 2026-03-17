@@ -1,9 +1,9 @@
 /**
- * Cytah-Speed Web3 Provider
+ * Siput Web3 Provider
  * Browser-compatible provider for dApp development
  */
 
-class CytahProvider {
+class SiputProvider {
     constructor(endpoint = 'http://localhost:8080') {
         this.endpoint = endpoint;
         this.wsEndpoint = endpoint.replace('http', 'ws');
@@ -13,7 +13,7 @@ class CytahProvider {
     }
 
     /**
-     * Connect to a Cytah-Speed node
+     * Connect to a Siput node
      */
     async connect() {
         try {
@@ -23,7 +23,7 @@ class CytahProvider {
             return true;
         } catch (error) {
             this.connected = false;
-            throw new Error(`Failed to connect to Cytah-Speed node: ${error.message}`);
+            throw new Error(`Failed to connect to Siput node: ${error.message}`);
         }
     }
 
@@ -176,7 +176,7 @@ class CytahProvider {
             this.wsConnection = new WebSocket(`${this.wsEndpoint}/events`);
 
             this.wsConnection.onopen = () => {
-                console.log('Connected to Cytah-Speed WebSocket');
+                console.log('Connected to Siput WebSocket');
             };
 
             this.wsConnection.onmessage = (event) => {
@@ -236,7 +236,7 @@ class CytahProvider {
      */
     getInfo() {
         return {
-            name: 'Cytah-Speed Provider',
+            name: 'Siput Provider',
             version: '1.0.0',
             endpoint: this.endpoint,
             connected: this.isConnected()
@@ -247,11 +247,11 @@ class CytahProvider {
 // Export for different environments
 if (typeof module !== 'undefined' && module.exports) {
     // Node.js
-    module.exports = CytahProvider;
+    module.exports = SiputProvider;
 } else if (typeof define === 'function' && define.amd) {
     // AMD
-    define([], function() { return CytahProvider; });
+    define([], function() { return SiputProvider; });
 } else if (typeof window !== 'undefined') {
     // Browser global
-    window.CytahProvider = CytahProvider;
+    window.SiputProvider = SiputProvider;
 }

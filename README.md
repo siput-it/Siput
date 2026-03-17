@@ -1,4 +1,4 @@
-# Cytah-Speed Blockchain
+# Siput Blockchain
 
 A high-performance, DAG-based blockchain implementation written in Rust, featuring WebAssembly smart contracts and a comprehensive developer ecosystem.
 
@@ -38,7 +38,7 @@ src/
 └── node/         # Node runtime
 
 sdk/
-├── rust/         # Rust SDK crate (cytah-sdk)
+├── rust/         # Rust SDK crate (siput-sdk)
 │   ├── src/
 │   │   ├── client.rs         # RPC client
 │   │   ├── wallet.rs         # Wallet management
@@ -68,7 +68,7 @@ sdk/
 Full-featured SDK for desktop and server applications:
 
 ```rust
-use cytah_sdk::{Client, Wallet, TransactionBuilder, EventBus, EventListener};
+use siput_sdk::{Client, Wallet, TransactionBuilder, EventBus, EventListener};
 
 // Connect and interact with the blockchain
 let client = Client::new("http://localhost:8080");
@@ -86,9 +86,9 @@ listener.subscribe_new_blocks(|event| async move {
 Browser-compatible Web3 provider for dApps:
 
 ```javascript
-// Connect to Cytah-Speed
-const provider = new CytahProvider('http://localhost:8080');
-const walletBridge = new CytahWalletBridge(provider);
+// Connect to Siput
+const provider = new SiputProvider('http://localhost:8080');
+const walletBridge = new SiputWalletBridge(provider);
 
 // Connect wallet and send transactions
 await walletBridge.connectWallet();
@@ -102,9 +102,9 @@ const tx = await walletBridge.signAndSendTransaction({
 Lightweight SDK optimized for mobile devices:
 
 ```rust
-use cytah_sdk::mobile::{MobileClient, MobileWallet};
+use siput_sdk::mobile::{MobileClient, MobileWallet};
 
-let client = MobileClient::new("http://api.cytah-speed.com".to_string());
+let client = MobileClient::new("http://api.siput.com".to_string());
 let wallet = MobileWallet::create()?;
 
 // Efficient mobile operations with caching
@@ -116,7 +116,7 @@ let balance = wallet.get_balance(&client).await?;
 Subscribe to blockchain activity with the event system:
 
 ```rust
-use cytah_core::events::{EventBus, EventListener, EventHandler};
+use siput_core::events::{EventBus, EventListener, EventHandler};
 
 #[async_trait::async_trait]
 impl EventHandler for MyApp {
@@ -143,7 +143,7 @@ ws.onmessage = (event) => {
 High-performance indexing for explorers and analytics:
 
 ```rust
-use cytah_core::indexer::{BlockIndexer, TransactionIndexer, AddressIndexer};
+use siput_core::indexer::{BlockIndexer, TransactionIndexer, AddressIndexer};
 
 let block_indexer = BlockIndexer::new("./data/blocks")?;
 // Index and query blockchain data efficiently
@@ -170,7 +170,7 @@ Local development environment:
 
 ```bash
 git clone <repository-url>
-cd cytah-speed
+cd siput
 cargo build --release
 ```
 
@@ -183,7 +183,7 @@ cargo build --release
 ### 3. Create Your First App
 
 ```rust
-use cytah_sdk::{Client, Wallet};
+use siput_sdk::{Client, Wallet};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -284,7 +284,7 @@ We welcome contributions! See our [Contributing Guide](CONTRIBUTING.md) for deta
 ```bash
 # Clone repository
 git clone <repository-url>
-cd cytah-speed
+cd siput
 
 # Run tests
 cargo test
@@ -325,7 +325,7 @@ Built with ❤️ using Rust and inspired by the best practices from Ethereum, S
 
 **Ready to build the future of blockchain?** 🚀
 
-Join the Cytah-Speed ecosystem and start building decentralized applications today!
+Join the Siput ecosystem and start building decentralized applications today!
 6. Submit a pull request
 
 ## License
@@ -344,5 +344,5 @@ This project is licensed under the MIT License - see the LICENSE file for detail
 ## Support
 
 - [Documentation](docs/)
-- [Issues](https://github.com/your-org/cytah-speed/issues)
-- [Discussions](https://github.com/your-org/cytah-speed/discussions)
+- [Issues](https://github.com/your-org/siput/issues)
+- [Discussions](https://github.com/your-org/siput/discussions)

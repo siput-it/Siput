@@ -1,10 +1,10 @@
-# Cytah-Speed Devnet Tools
+# Siput Devnet Tools
 
-Local development network tools for Cytah-Speed blockchain development.
+Local development network tools for Siput blockchain development.
 
 ## Overview
 
-The devnet tools provide a complete local development environment for building and testing Cytah-Speed applications. It includes commands to start/stop/reset a local network, spawn test nodes, and manage test accounts.
+The devnet tools provide a complete local development environment for building and testing Siput applications. It includes commands to start/stop/reset a local network, spawn test nodes, and manage test accounts.
 
 ## Quick Start
 
@@ -105,10 +105,10 @@ Each test node will have its own:
 
 ## Integration with SDK
 
-The devnet works seamlessly with the Cytah-Speed SDK:
+The devnet works seamlessly with the Siput SDK:
 
 ```rust
-use cytah_core::sdk::Client;
+use siput_core::sdk::Client;
 
 // Connect to devnet
 let client = Client::new("http://127.0.0.1:8080");
@@ -149,9 +149,9 @@ Edit `devnet/config.toml` before starting to customize:
 
 ### Environment Variables
 
-- `CYTAH_DEVNET_PORT` - Override default RPC port
-- `CYTAH_DEVNET_DATA_DIR` - Custom data directory
-- `CYTAH_DEVNET_LOG_LEVEL` - Set log verbosity
+- `SIPUT_DEVNET_PORT` - Override default RPC port
+- `SIPUT_DEVNET_DATA_DIR` - Custom data directory
+- `SIPUT_DEVNET_LOG_LEVEL` - Set log verbosity
 
 ### Integration Testing
 

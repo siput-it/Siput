@@ -1,7 +1,7 @@
 use crate::state::state_manager::StateManager;
+use crate::vm::contract_executor::ContractExecutor;
 use crate::Block;
 use serde::{Deserialize, Serialize};
-use crate::vm::contract_executor::ContractExecutor;
 
 pub type Hash = [u8; 32];
 
@@ -29,8 +29,12 @@ impl TransactionExecutor {
         let registry_db_path = format!("{}-registry", db_path);
         let storage_db_path = format!("{}-storage", db_path);
         Self {
-            contract_executor: ContractExecutor::new(state_mgr, &registry_db_path, &storage_db_path)
-                .expect("Failed to initialize contract executor"),
+            contract_executor: ContractExecutor::new(
+                state_mgr,
+                &registry_db_path,
+                &storage_db_path,
+            )
+            .expect("Failed to initialize contract executor"),
         }
     }
 
@@ -61,7 +65,10 @@ impl TransactionExecutor {
     }
 
     pub fn execute_blocks_in_order(&mut self, blocks: &[Block]) -> Vec<ExecutionResult> {
-        blocks.iter().map(|block| self.execute_block(block)).collect()
+        blocks
+            .iter()
+            .map(|block| self.execute_block(block))
+            .collect()
     }
 
     pub fn get_current_state_root(&self) -> Hash {
@@ -72,12 +79,18 @@ impl TransactionExecutor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::transaction::{Transaction, Address};
+    use crate::core::transaction::{Address, Transaction};
+    use rand::{thread_rng, Rng};
     use secp256k1::{Secp256k1, SecretKey};
     use sha2::{Digest, Sha256};
-    use rand::{Rng, thread_rng};
 
-    fn create_signed_transaction(from: Address, to: Address, amount: u64, nonce: u64, private_key: &SecretKey) -> Transaction {
+    fn create_signed_transaction(
+        from: Address,
+        to: Address,
+        amount: u64,
+        nonce: u64,
+        private_key: &SecretKey,
+    ) -> Transaction {
         let mut tx = Transaction::new_transfer(from, to, amount, nonce, 21000, 1);
         tx.sign(private_key).unwrap();
         tx
@@ -85,8 +98,11 @@ mod tests {
 
     fn create_test_block(transactions: Vec<Transaction>) -> Block {
         use std::time::{SystemTime, UNIX_EPOCH};
-        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-        Block::new(vec![], timestamp, transactions, 0, 0, 0, [0;20], [0;32])
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        Block::new(vec![], timestamp, transactions, 0, 0, 0, [0; 20], [0; 32])
     }
 
     #[test]
@@ -100,9 +116,14 @@ mod tests {
         let from: Address = pubkey_hash[12..32].try_into().unwrap();
         let to: Address = [2; 20];
 
-        let mut executor = TransactionExecutor::new_with_db_path("./data/test_contracts_execute.db");
+        let mut executor =
+            TransactionExecutor::new_with_db_path("./data/test_contracts_execute.db");
         // give enough balance to cover transfer + gas fees
-        executor.contract_executor.state_manager.state_tree.update_account(from, crate::state::state_tree::Account::new(100_000, 0));
+        executor
+            .contract_executor
+            .state_manager
+            .state_tree
+            .update_account(from, crate::state::state_tree::Account::new(100_000, 0));
 
         let tx = create_signed_transaction(from, to, 100, 0, &secret_key);
         let block = create_test_block(vec![tx]);
@@ -112,20 +133,24 @@ mod tests {
         assert_eq!(result.executed_transactions, 1);
         assert_ne!(result.new_state_root, [0; 32]);
         assert!(result.total_fees > 0);
-
     }
 
     #[test]
     fn test_execute_block_with_invalid_transaction() {
-        let secp = Secp256k1::new();
-        let mut rng = rand::thread_rng();
+        let _secp = Secp256k1::new();
+        let mut rng = thread_rng();
         let secret_bytes: [u8; 32] = rng.gen();
         let secret_key = SecretKey::from_slice(&secret_bytes).unwrap();
         let from: Address = [1; 20];
         let to: Address = [2; 20];
 
-        let mut executor = TransactionExecutor::new_with_db_path("./data/test_contracts_invalid.db");
-        executor.contract_executor.state_manager.state_tree.update_account(from, crate::state::state_tree::Account::new(50, 0));
+        let mut executor =
+            TransactionExecutor::new_with_db_path("./data/test_contracts_invalid.db");
+        executor
+            .contract_executor
+            .state_manager
+            .state_tree
+            .update_account(from, crate::state::state_tree::Account::new(50, 0));
 
         let tx = create_signed_transaction(from, to, 100, 0, &secret_key); // Insufficient balance
         let block = create_test_block(vec![tx]);
@@ -134,7 +159,6 @@ mod tests {
         assert!(!result.success);
         assert_eq!(result.executed_transactions, 0);
         assert_eq!(result.total_fees, 0);
-
     }
 
     #[test]
@@ -148,9 +172,14 @@ mod tests {
         let from: Address = pubkey_hash[12..32].try_into().unwrap();
         let to: Address = [2; 20];
 
-        let mut executor = TransactionExecutor::new_with_db_path("./data/test_contracts_multiple.db");
+        let mut executor =
+            TransactionExecutor::new_with_db_path("./data/test_contracts_multiple.db");
         // provide enough funds for multiple transfers + gas
-        executor.contract_executor.state_manager.state_tree.update_account(from, crate::state::state_tree::Account::new(200_000, 0));
+        executor
+            .contract_executor
+            .state_manager
+            .state_tree
+            .update_account(from, crate::state::state_tree::Account::new(200_000, 0));
 
         let tx1 = create_signed_transaction(from, to, 100, 0, &secret_key);
         let tx2 = create_signed_transaction(from, to, 100, 1, &secret_key);

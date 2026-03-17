@@ -4,7 +4,7 @@ members = [
 ]
 
 [package]
-name = "cytah-speed"
+name = "siput"
 version = "0.1.0"
 edition = "2021"
 
@@ -37,21 +37,25 @@ rayon = "1"
 toml = "0.8"
 uuid = { version = "1.0", features = ["v4"] }
 
+# UI dependencies for interactive dashboard
+crossterm = "0.28"
+ratatui = "0.20"
+
 # smart contract dependencies
 wasmtime = "42"
 rocksdb = { version = "0.20", features = ["snappy", "lz4", "zstd"], default-features = false }
 
 # SDK dependency
-# cytah-sdk = { path = "sdk/rust" }
+# siput-sdk = { path = "sdk/rust" }
 
 [dev-dependencies]
 wat = "1.0"
 tempfile = "3.6"
 
 [[bin]]
-name = "cytah"
+name = "siput"
 path = "src/main.rs"
 
 [lib]
-name = "cytah_core"
+name = "siput_core"
 path = "src/lib.rs"

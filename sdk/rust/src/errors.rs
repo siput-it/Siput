@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-/// Unified SDK error type for Cytah-Speed SDK.
+/// Unified SDK error type for Siput SDK.
 #[derive(Error, Debug)]
 pub enum SdkError {
     #[error("Network error: {0}")]

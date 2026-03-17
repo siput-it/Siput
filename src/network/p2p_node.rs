@@ -1,24 +1,17 @@
-use std::sync::Arc;
-use parking_lot::RwLock;
-use tokio::sync::mpsc;
-use libp2p::{
-    identity,
-    PeerId,
-    swarm::{NetworkBehaviour, Swarm, SwarmEvent},
-    mdns,
-    noise,
-    yamux,
-    tcp,
-    Transport,
-    core::upgrade,
-};
-use futures::StreamExt;
 use crate::core::{Block, Transaction};
 use crate::dag::blockdag::BlockDAG;
+use crate::network::{GossipProtocol, NetworkMessage, PeerManager, SyncManager};
 use crate::state::state_manager::StateManager;
-use crate::network::{
-    PeerManager, GossipProtocol, SyncManager, NetworkMessage
+use futures::StreamExt;
+use libp2p::{
+    core::upgrade,
+    identity, mdns, noise,
+    swarm::{NetworkBehaviour, Swarm, SwarmEvent},
+    tcp, yamux, PeerId, Transport,
 };
+use parking_lot::RwLock;
+use std::sync::Arc;
+use tokio::sync::mpsc;
 
 /// Network behaviour combining all protocols
 #[derive(NetworkBehaviour)]
@@ -70,7 +63,8 @@ pub struct P2PNode {
 // occurs while holding the async lock. This pattern is followed throughout
 // the codebase (e.g. `RpcState` wraps the node in an `Arc<RwLock<...>>`).
 unsafe impl Send for P2PNode {}
-unsafe impl Sync for P2PNode {}impl P2PNode {
+unsafe impl Sync for P2PNode {}
+impl P2PNode {
     /// Create a new P2P node
     pub async fn new(
         dag: Arc<RwLock<BlockDAG>>,
@@ -111,7 +105,7 @@ unsafe impl Sync for P2PNode {}impl P2PNode {
         ));
 
         // Create floodsub for gossip
-        let floodsub_topic = libp2p::floodsub::Topic::new("cytah-blocks");
+        let floodsub_topic = libp2p::floodsub::Topic::new("siput-blocks");
         let mut floodsub = libp2p::floodsub::Floodsub::new(local_peer_id.clone());
         floodsub.subscribe(floodsub_topic.clone());
 
@@ -119,10 +113,7 @@ unsafe impl Sync for P2PNode {}impl P2PNode {
         let mdns = mdns::tokio::Behaviour::new(mdns::Config::default(), local_peer_id.clone())?;
 
         // Create behaviour
-        let behaviour = Behaviour {
-            floodsub,
-            mdns,
-        };
+        let behaviour = Behaviour { floodsub, mdns };
 
         // Create swarm
         let mut swarm = Swarm::new(
@@ -236,13 +227,21 @@ unsafe impl Sync for P2PNode {}impl P2PNode {
         match message {
             NetworkMessage::NewBlock(block) => {
                 // Handle new block via gossip
-                if let Err(e) = self.gossip.handle_gossip_message(NetworkMessage::NewBlock(block)).await {
+                if let Err(e) = self
+                    .gossip
+                    .handle_gossip_message(NetworkMessage::NewBlock(block))
+                    .await
+                {
                     tracing::error!("Failed to handle new block: {}", e);
                 }
             }
             NetworkMessage::NewTransaction(tx) => {
                 // Handle new transaction via gossip
-                if let Err(e) = self.gossip.handle_gossip_message(NetworkMessage::NewTransaction(tx)).await {
+                if let Err(e) = self
+                    .gossip
+                    .handle_gossip_message(NetworkMessage::NewTransaction(tx))
+                    .await
+                {
                     tracing::error!("Failed to handle new transaction: {}", e);
                 }
             }
@@ -263,14 +262,20 @@ unsafe impl Sync for P2PNode {}impl P2PNode {
                 }
             }
             NetworkMessage::GetHeaders { from, max } => {
-                let _ = self.sync_manager.handle_message(peer.clone(), NetworkMessage::GetHeaders { from, max }).await;
+                let _ = self
+                    .sync_manager
+                    .handle_message(peer.clone(), NetworkMessage::GetHeaders { from, max })
+                    .await;
             }
             NetworkMessage::Headers(headers) => {
                 // hand off to sync manager for processing
                 let _ = self.sync_manager.handle_headers(headers).await;
             }
             NetworkMessage::GetBlocks(hashes) => {
-                let _ = self.sync_manager.handle_message(peer.clone(), NetworkMessage::GetBlocks(hashes)).await;
+                let _ = self
+                    .sync_manager
+                    .handle_message(peer.clone(), NetworkMessage::GetBlocks(hashes))
+                    .await;
             }
             NetworkMessage::Blocks(blocks) => {
                 for blk in blocks {
@@ -278,17 +283,26 @@ unsafe impl Sync for P2PNode {}impl P2PNode {
                 }
             }
             NetworkMessage::RequestState => {
-                let _ = self.sync_manager.handle_message(peer.clone(), NetworkMessage::RequestState).await;
+                let _ = self
+                    .sync_manager
+                    .handle_message(peer.clone(), NetworkMessage::RequestState)
+                    .await;
             }
             NetworkMessage::StateSnapshot(data) => {
                 // deserialize and verify
-                if let Ok(state) = bincode::deserialize::<crate::state::state_manager::StateManager>(&data) {
+                if let Ok(state) =
+                    bincode::deserialize::<crate::state::state_manager::StateManager>(&data)
+                {
                     let root = state.get_state_root();
                     let local_root = self.sync_manager.state.lock().get_state_root();
                     if root == local_root {
                         tracing::info!("Received matching state snapshot from peer");
                     } else {
-                        tracing::warn!("State snapshot root mismatch {} vs {}", hex::encode(root), hex::encode(local_root));
+                        tracing::warn!(
+                            "State snapshot root mismatch {} vs {}",
+                            hex::encode(root),
+                            hex::encode(local_root)
+                        );
                     }
                 }
             }
@@ -298,7 +312,7 @@ unsafe impl Sync for P2PNode {}impl P2PNode {
     /// Send a message to a specific peer
     async fn send_message_to_peer(&mut self, _peer: PeerId, message: NetworkMessage) {
         let data = serde_json::to_vec(&message).unwrap_or_default();
-        let topic = libp2p::floodsub::Topic::new("cytah-blocks");
+        let topic = libp2p::floodsub::Topic::new("siput-blocks");
 
         self.swarm.behaviour_mut().floodsub.publish(topic, data);
     }
@@ -315,10 +329,10 @@ unsafe impl Sync for P2PNode {}impl P2PNode {
 
     /// Get connected peers
     pub fn get_connected_peers(&self) -> Vec<String> {
-        self.peer_manager.get_connected_peers()
+        self.peer_manager
+            .get_connected_peers()
             .into_iter()
             .map(|p| p.to_string())
             .collect()
     }
 }
-

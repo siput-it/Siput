@@ -1,5 +1,5 @@
-use sha2::{Digest, Sha256};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
 pub type Address = [u8; 20];
@@ -114,7 +114,9 @@ impl SparseMerkleTree {
             return;
         }
 
-        let mut nodes: Vec<MerkleNode> = self.leaves.iter()
+        let mut nodes: Vec<MerkleNode> = self
+            .leaves
+            .iter()
             .map(|(k, v)| MerkleNode::new_leaf(*k, v.clone()))
             .collect();
 

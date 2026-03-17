@@ -1,10 +1,10 @@
+use libp2p::{Multiaddr, PeerId};
+use parking_lot::RwLock;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use parking_lot::RwLock;
 use tokio::time::{interval, Duration, Instant};
-use libp2p::{PeerId, Multiaddr};
-use tracing::{info, debug, warn, error};
-use serde::{Serialize, Deserialize};
+use tracing::{debug, info, warn};
 
 /// Peer reputation score - higher is better
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -116,9 +116,9 @@ impl PeerData {
     }
 
     pub fn should_connect(&self) -> bool {
-        !self.reputation.is_banned() &&
-        self.success_rate() > 0.1 &&
-        self.last_seen.elapsed() < Duration::from_secs(3600) // 1 hour
+        !self.reputation.is_banned()
+            && self.success_rate() > 0.1
+            && self.last_seen.elapsed() < Duration::from_secs(3600) // 1 hour
     }
 }
 
@@ -136,7 +136,7 @@ pub struct BootstrapPeer {
     pub peer_id: Option<String>,
 }
 
-/// Network service discovery manager untuk Cytah-speed
+/// Network service discovery manager untuk Siput-speed
 /// Menangani peer discovery melalui multiple mechanisms:
 /// 1. DNS seed nodes untuk initial peer discovery
 /// 2. Kademlia DHT untuk distributed peer discovery
@@ -161,11 +161,11 @@ pub struct DiscoveryManager {
     /// Enable mDNS discovery
     enable_mdns: bool,
     /// Enable DHT discovery
-    enable_dht: bool,
+    _enable_dht: bool,
     /// Maximum peers to maintain
     max_peers: usize,
     /// Minimum peers to maintain connection
-    min_peers: usize,
+    _min_peers: usize,
 }
 
 impl DiscoveryManager {
@@ -173,20 +173,15 @@ impl DiscoveryManager {
     pub fn new(local_peer_id: PeerId) -> Self {
         let mut dns_seeds = Vec::new();
         dns_seeds.push(DnsSeed {
-            hostname: "seed.cytah-speed.net".to_string(),
+            hostname: "seed.siput.net".to_string(),
             port: 8333,
         });
         dns_seeds.push(DnsSeed {
-            hostname: "seed2.cytah-speed.net".to_string(),
+            hostname: "seed2.siput.net".to_string(),
             port: 8333,
         });
 
-        let mut bootstrap_peers = Vec::new();
-        // Add some hardcoded bootstrap peers
-        bootstrap_peers.push(BootstrapPeer {
-            address: "/ip4/127.0.0.1/tcp/8333".to_string(),
-            peer_id: None,
-        });
+        let bootstrap_peers = Vec::new();
 
         Self {
             dns_seeds: Arc::new(RwLock::new(dns_seeds)),
@@ -196,9 +191,9 @@ impl DiscoveryManager {
             banned_peers: Arc::new(RwLock::new(HashSet::new())),
             local_peer_id,
             enable_mdns: true,
-            enable_dht: true,
+            _enable_dht: true,
             max_peers: 100,
-            min_peers: 8,
+            _min_peers: 8,
         }
     }
 
@@ -207,7 +202,10 @@ impl DiscoveryManager {
         let seed_clone = seed.clone();
         let mut seeds = self.dns_seeds.write();
         seeds.push(seed);
-        info!("Added DNS seed: {}:{}", seed_clone.hostname, seed_clone.port);
+        info!(
+            "Added DNS seed: {}:{}",
+            seed_clone.hostname, seed_clone.port
+        );
     }
 
     /// Add bootstrap peer
@@ -216,6 +214,16 @@ impl DiscoveryManager {
         let mut peers = self.bootstrap_peers.write();
         peers.push(peer);
         info!("Added bootstrap peer: {}", peer_clone.address);
+    }
+
+    /// Get currently connected peers as strings
+    pub fn get_connected_peer_ids(&self) -> Vec<String> {
+        self.peers
+            .read()
+            .values()
+            .filter(|p| p.connected)
+            .map(|p| p.peer_id.to_string())
+            .collect()
     }
 
     /// Discover peers from DNS seeds
@@ -250,18 +258,16 @@ impl DiscoveryManager {
 
         // Mock implementation - in reality this would do DNS TXT record lookups
         // or HTTP requests to seed nodes
-        let mock_peers = vec![
-            PeerId::random(),
-            PeerId::random(),
-            PeerId::random(),
-        ];
+        let mock_peers = vec![PeerId::random(), PeerId::random(), PeerId::random()];
 
         Ok(mock_peers)
     }
 
     /// Get bootstrap peer addresses
     pub fn get_bootstrap_addresses(&self) -> Vec<String> {
-        self.bootstrap_peers.read().iter()
+        self.bootstrap_peers
+            .read()
+            .iter()
             .map(|p| p.address.clone())
             .collect()
     }
@@ -269,9 +275,11 @@ impl DiscoveryManager {
     /// Add or update peer information
     pub fn add_peer(&self, peer_id: PeerId, address: Multiaddr) {
         let mut peers = self.peers.write();
-        peers.entry(peer_id)
+        peers
+            .entry(peer_id)
             .or_insert_with(|| PeerData::new(peer_id, address.clone()))
-            .addresses.push(address);
+            .addresses
+            .push(address);
     }
 
     /// Update peer reputation
@@ -323,11 +331,10 @@ impl DiscoveryManager {
         let peers = self.peers.read();
         let banned = self.banned_peers.read();
 
-        peers.iter()
+        peers
+            .iter()
             .filter(|(peer_id, peer_data)| {
-                !banned.contains(peer_id) &&
-                !peer_data.connected &&
-                peer_data.should_connect()
+                !banned.contains(peer_id) && !peer_data.connected && peer_data.should_connect()
             })
             .take(self.max_peers)
             .map(|(peer_id, _)| *peer_id)
@@ -341,7 +348,8 @@ impl DiscoveryManager {
 
     /// Get peer reputation score
     pub fn get_peer_reputation(&self, peer_id: &PeerId) -> ReputationScore {
-        self.peers.read()
+        self.peers
+            .read()
             .get(peer_id)
             .map(|p| p.reputation)
             .unwrap_or_default()
@@ -366,9 +374,9 @@ impl DiscoveryManager {
         let cutoff = Instant::now() - Duration::from_secs(7 * 24 * 3600); // 7 days
 
         peers.retain(|peer_id, peer_data| {
-            let should_keep = peer_data.first_discovered > cutoff ||
-                            peer_data.successful_connections > 0 ||
-                            peer_data.reputation.is_trusted();
+            let should_keep = peer_data.first_discovered > cutoff
+                || peer_data.successful_connections > 0
+                || peer_data.reputation.is_trusted();
 
             if !should_keep {
                 trusted.remove(peer_id);
@@ -416,7 +424,7 @@ impl DiscoveryManager {
     /// Parse multiaddr string to extract peer ID
     pub fn parse_multiaddr(addr: &str) -> Option<String> {
         if let Some(p2p_pos) = addr.find("/p2p/") {
-            let peer_id_part = &addr[p2p_pos + 6..];
+            let peer_id_part = &addr[p2p_pos + 5..];
             if let Some(end_pos) = peer_id_part.find('/') {
                 Some(peer_id_part[..end_pos].to_string())
             } else {
@@ -451,7 +459,7 @@ mod tests {
     #[test]
     fn test_bootstrap_peers() {
         let dm = DiscoveryManager::new(PeerId::random());
-        
+
         dm.add_bootstrap_peer(BootstrapPeer {
             address: "/ip4/127.0.0.1/tcp/30333".to_string(),
             peer_id: None,
@@ -461,13 +469,13 @@ mod tests {
 
     #[test]
     fn test_known_peers() {
-        let dm = DiscoveryManager::new(PeerId::random());
-        
+        let _dm = DiscoveryManager::new(PeerId::random());
+
         // TODO: Implement add_known_peer and related methods
         // dm.add_known_peer("QmPeer1".to_string());
         // dm.add_known_peer("QmPeer2".to_string());
         // assert_eq!(dm.get_known_peers().len(), 2);
-        
+
         // dm.clear_known_peers();
         // assert_eq!(dm.get_known_peers().len(), 0);
     }
@@ -476,14 +484,17 @@ mod tests {
     fn test_multiaddr_parsing() {
         let addr = "/ip4/127.0.0.1/tcp/30333/p2p/QmAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
         let peer_id = DiscoveryManager::parse_multiaddr(addr);
-        assert_eq!(peer_id, Some("QmAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string()));
+        assert_eq!(
+            peer_id,
+            Some("QmAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string())
+        );
     }
 
     #[test]
     fn test_mdns_control() {
         let mut dm = DiscoveryManager::new(PeerId::random());
         assert!(dm.is_mdns_enabled());
-        
+
         dm.set_mdns_enabled(false);
         assert!(!dm.is_mdns_enabled());
     }

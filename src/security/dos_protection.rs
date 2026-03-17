@@ -1,10 +1,10 @@
+use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use parking_lot::RwLock;
-use tokio::time::interval;
-use tracing::{info, warn, error, debug};
+use std::thread;
+use tracing::{debug, info, warn};
 
 /// DoS protection configuration
 #[derive(Debug, Clone)]
@@ -29,8 +29,8 @@ impl Default for DosProtectionConfig {
             max_connections_per_ip: 10,
             max_requests_per_second: 100,
             max_bandwidth_per_second: 10 * 1024 * 1024, // 10MB/s
-            ban_duration_seconds: 3600, // 1 hour
-            cleanup_interval_seconds: 300, // 5 minutes
+            ban_duration_seconds: 3600,                 // 1 hour
+            cleanup_interval_seconds: 300,              // 5 minutes
             max_tracked_ips: 10000,
         }
     }
@@ -149,7 +149,9 @@ impl DosProtection {
         }
 
         // Clean old request times (older than 1 second)
-        state.request_times.retain(|&time| now.duration_since(time) < Duration::from_secs(1));
+        state
+            .request_times
+            .retain(|&time| now.duration_since(time) < Duration::from_secs(1));
 
         // Check request rate
         if state.request_times.len() >= self.config.max_requests_per_second as usize {
@@ -200,18 +202,16 @@ impl DosProtection {
     }
 
     /// Handle a violation by increasing violation count and potentially banning
-    fn handle_violation(
-        &self,
-        ip: IpAddr,
-        state: &mut PeerState,
-        reason: &str,
-    ) {
+    fn handle_violation(&self, ip: IpAddr, state: &mut PeerState, reason: &str) {
         state.violations += 1;
 
         let mut stats = self.stats.write();
         stats.total_violations += 1;
 
-        warn!("DoS violation from {}: {} (violation #{})", ip, reason, state.violations);
+        warn!(
+            "DoS violation from {}: {} (violation #{})",
+            ip, reason, state.violations
+        );
 
         // Ban after 3 violations
         if state.violations >= 3 {
@@ -219,7 +219,10 @@ impl DosProtection {
             state.banned_until = Some(Instant::now() + ban_duration);
             stats.bans_issued += 1;
 
-            warn!("Banned {} for {} seconds due to repeated violations", ip, self.config.ban_duration_seconds);
+            warn!(
+                "Banned {} for {} seconds due to repeated violations",
+                ip, self.config.ban_duration_seconds
+            );
         }
     }
 
@@ -229,18 +232,16 @@ impl DosProtection {
         let config = self.config.clone();
         let stats = Arc::clone(&self.stats);
 
-        tokio::spawn(async move {
-            let mut interval = interval(Duration::from_secs(config.cleanup_interval_seconds));
-
+        thread::spawn(move || {
             loop {
-                interval.tick().await;
+                thread::sleep(Duration::from_secs(config.cleanup_interval_seconds));
 
                 let mut states_write = states.write();
                 let now = Instant::now();
                 let mut removed = 0;
 
                 // Remove old entries
-                states_write.retain(|ip, state| {
+                states_write.retain(|_ip, state| {
                     let age = now.duration_since(state.last_activity);
                     if age > Duration::from_secs(config.cleanup_interval_seconds * 2) {
                         removed += 1;
@@ -258,7 +259,10 @@ impl DosProtection {
                 // Limit total tracked IPs
                 if states_write.len() > config.max_tracked_ips {
                     let to_remove = states_write.len() - config.max_tracked_ips;
-                    let mut entries: Vec<(IpAddr, Instant)> = states_write.iter().map(|(ip, state)| (*ip, state.last_activity)).collect();
+                    let mut entries: Vec<(IpAddr, Instant)> = states_write
+                        .iter()
+                        .map(|(ip, state)| (*ip, state.last_activity))
+                        .collect();
                     entries.sort_by(|a, b| a.1.cmp(&b.1));
 
                     for (ip, _) in entries.into_iter().take(to_remove) {
@@ -352,7 +356,10 @@ mod tests {
         assert!(dos.check_connection_allowed(ip).is_ok());
 
         // Third connection should be blocked
-        assert!(matches!(dos.check_connection_allowed(ip), Err(DosError::ConnectionLimitExceeded)));
+        assert!(matches!(
+            dos.check_connection_allowed(ip),
+            Err(DosError::ConnectionLimitExceeded)
+        ));
     }
 
     #[tokio::test]
@@ -371,7 +378,10 @@ mod tests {
         assert!(dos.check_request_allowed(ip).is_ok());
 
         // Third request should be blocked
-        assert!(matches!(dos.check_request_allowed(ip), Err(DosError::RateLimitExceeded)));
+        assert!(matches!(
+            dos.check_request_allowed(ip),
+            Err(DosError::RateLimitExceeded)
+        ));
     }
 
     #[test]

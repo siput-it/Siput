@@ -1,10 +1,10 @@
-use crate::core::transaction::{Transaction, TxPayload, Address};
+use crate::contracts::contract_registry::ContractRegistry;
+use crate::contracts::contract_storage::ContractStorage;
+use crate::core::transaction::{Address, Transaction, TxPayload};
 use crate::state::state_manager::StateManager;
 use crate::state::state_tree::Account;
-use crate::contracts::contract_storage::ContractStorage;
-use crate::contracts::contract_registry::ContractRegistry;
 use crate::vm::gas_meter::GasMeter;
-use crate::vm::wasm_runtime::{WasmRuntime, RuntimeState, Storage};
+use crate::vm::wasm_runtime::{RuntimeState, Storage, WasmRuntime};
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -15,9 +15,9 @@ pub type TxId = [u8; 32];
 /// A key in the global state that transactions may read or write.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum StateKey {
-    Account(Address),                // whole account (balance, nonce)
+    Account(Address),                  // whole account (balance, nonce)
     ContractStorage(Address, Vec<u8>), // contract address + storage key; empty Vec means wildcard
-    ContractRegistry(Address),       // contract registry entry for a given address
+    ContractRegistry(Address),         // contract registry entry for a given address
 }
 
 /// The read/write sets for a single transaction.
@@ -57,7 +57,9 @@ pub fn analyze_access(tx: &Transaction) -> TxAccessSet {
             writes.insert(StateKey::ContractStorage(address, Vec::new()));
             writes.insert(StateKey::ContractRegistry(address));
         }
-        TxPayload::ContractCall { contract_address, .. } => {
+        TxPayload::ContractCall {
+            contract_address, ..
+        } => {
             reads.insert(StateKey::Account(*contract_address));
             writes.insert(StateKey::Account(*contract_address));
             // wildcard storage access for this contract
@@ -149,7 +151,9 @@ pub fn schedule_parallel_batches(txs: Vec<Transaction>) -> Vec<ParallelBatch> {
     for (i, color) in colors.into_iter().enumerate() {
         batches_map
             .entry(color)
-            .or_insert_with(|| ParallelBatch { transactions: Vec::new() })
+            .or_insert_with(|| ParallelBatch {
+                transactions: Vec::new(),
+            })
             .transactions
             .push(txs[i].clone());
     }
@@ -177,14 +181,18 @@ pub struct StateOverlay {
 
 impl StateOverlay {
     pub fn new() -> Self {
-        StateOverlay { modified_accounts: HashMap::new() }
+        StateOverlay {
+            modified_accounts: HashMap::new(),
+        }
     }
 
     pub fn read_account(&self, address: &Address, base: &StateManager) -> Account {
         if let Some(a) = self.modified_accounts.get(address) {
             a.clone()
         } else {
-            base.get_account(address).cloned().unwrap_or_else(|| Account::new(0, 0))
+            base.get_account(address)
+                .cloned()
+                .unwrap_or_else(|| Account::new(0, 0))
         }
     }
 
@@ -208,7 +216,10 @@ pub struct ContractStorageOverlayInner {
 impl ContractStorageOverlay {
     pub fn new(base: Arc<ContractStorage>) -> Self {
         ContractStorageOverlay {
-            inner: Arc::new(std::sync::Mutex::new(ContractStorageOverlayInner { base, modified: HashMap::new() })),
+            inner: Arc::new(std::sync::Mutex::new(ContractStorageOverlayInner {
+                base,
+                modified: HashMap::new(),
+            })),
         }
     }
 }
@@ -301,7 +312,10 @@ fn execute_transaction(
 
     // nonce check
     if sender_acc.nonce != tx.nonce {
-        receipt.error = Some(format!("Invalid nonce: expected {} got {}", sender_acc.nonce, tx.nonce));
+        receipt.error = Some(format!(
+            "Invalid nonce: expected {} got {}",
+            sender_acc.nonce, tx.nonce
+        ));
         return receipt;
     }
 
@@ -343,12 +357,14 @@ fn execute_transaction(
             receipt.success = true;
             receipt.gas_used = gas_meter.used;
         }
-        TxPayload::ContractDeploy { wasm_code, init_args: _init_args } => {
-            // compute address deterministically
-            use sha2::{Digest, Sha256};
-            let hash = Sha256::digest(&wasm_code);
+        TxPayload::ContractDeploy {
+            wasm_code,
+            init_args: _init_args,
+        } => {
+            // compute address deterministically from tx hash (same canonical logic used in node and RPC path)
+            let tx_hash = tx.hash();
             let mut address = [0u8; 20];
-            address.copy_from_slice(&hash[0..20]);
+            address.copy_from_slice(&tx_hash[0..20]);
 
             // prepare runtime state using overlay storage
             let runtime_state = RuntimeState {
@@ -360,9 +376,11 @@ fn execute_transaction(
                 gas_meter: GasMeter::new(tx.gas_limit),
                 memory_limiter: None,
             };
-            let (mut store, instance) = match WasmRuntime::new()
-                .instantiate_contract(&wasm_code, runtime_state, tx.gas_limit)
-            {
+            let (mut store, instance) = match WasmRuntime::new().instantiate_contract(
+                &wasm_code,
+                runtime_state,
+                tx.gas_limit,
+            ) {
                 Ok(pair) => pair,
                 Err(e) => {
                     receipt.error = Some(format!("WASM instantiate error: {}", e));
@@ -376,7 +394,7 @@ fn execute_transaction(
                     success = false;
                 }
             }
-            let used = store.data().gas_meter.used;
+            let used = store.data().gas_meter.used.max(1);
             // charge fee
             if let Err(e) = charge_fee(&mut sender_acc, used) {
                 receipt.error = Some(e);
@@ -399,14 +417,24 @@ fn execute_transaction(
                 receipt.error = Some("contract init failed".to_string());
             }
         }
-        TxPayload::ContractCall { contract_address, method, args: _args } => {
-            // verify contract exists
-            if base_registry.get_contract(contract_address).is_none() {
+        TxPayload::ContractCall {
+            contract_address,
+            method,
+            args: _args,
+        } => {
+            // verify contract exists in pending registry updates first, then persistent registry
+            let bytecode = if let Some((_, wasm_code)) = overlay
+                .registry_updates
+                .iter()
+                .find(|(addr, _)| addr == contract_address)
+            {
+                wasm_code.clone()
+            } else if let Some(contract) = base_registry.get_contract(contract_address) {
+                contract.bytecode
+            } else {
                 receipt.error = Some("Contract not found".to_string());
                 return receipt;
-            }
-            let contract = base_registry.get_contract(contract_address).unwrap();
-            let bytecode = &contract.bytecode;
+            };
 
             // run wasm with overlay storage
             let runtime_state = RuntimeState {
@@ -418,9 +446,11 @@ fn execute_transaction(
                 gas_meter: GasMeter::new(tx.gas_limit),
                 memory_limiter: None,
             };
-            let (mut store, instance) = match WasmRuntime::new()
-                .instantiate_contract(bytecode, runtime_state, tx.gas_limit)
-            {
+            let (mut store, instance) = match WasmRuntime::new().instantiate_contract(
+                &bytecode,
+                runtime_state,
+                tx.gas_limit,
+            ) {
                 Ok(pair) => pair,
                 Err(e) => {
                     receipt.error = Some(format!("WASM instantiate error: {}", e));
@@ -428,7 +458,7 @@ fn execute_transaction(
                 }
             };
             let result = WasmRuntime::new().call_function(&mut store, &instance, method, &[]);
-            let used = store.data().gas_meter.used;
+            let used = store.data().gas_meter.used.max(1);
             if let Err(e) = charge_fee(&mut sender_acc, used) {
                 receipt.error = Some(e);
                 return receipt;
@@ -447,7 +477,8 @@ fn execute_transaction(
             }
         }
         TxPayload::Coinbase { .. } => {
-            receipt.error = Some("Coinbase transactions cannot be executed in parallel executor".to_string());
+            receipt.error =
+                Some("Coinbase transactions cannot be executed in parallel executor".to_string());
         }
     }
 
@@ -527,10 +558,10 @@ pub fn execute_block_transactions_parallel(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::transaction::{Transaction, Address};
+    use crate::core::transaction::{Address, Transaction};
+    use rand::{rngs::OsRng, RngCore};
     use secp256k1::{Secp256k1, SecretKey};
     use sha2::{Digest, Sha256};
-    use rand::{rngs::OsRng, RngCore};
     use wat::parse_str;
 
     fn random_address() -> Address {
@@ -540,7 +571,9 @@ mod tests {
     }
 
     fn funded_account(state: &mut StateManager, addr: Address, amount: u64) {
-        state.state_tree.update_account(addr, Account::new(amount, 0));
+        state
+            .state_tree
+            .update_account(addr, Account::new(amount, 0));
         state.current_state_root = state.state_tree.calculate_root();
     }
 
@@ -559,11 +592,15 @@ mod tests {
         let secp = Secp256k1::new();
         let privk1 = SecretKey::new(&mut OsRng);
         let pubk1 = privk1.public_key(&secp);
-        let addr1: Address = Sha256::digest(&pubk1.serialize()[1..])[12..32].try_into().unwrap();
+        let addr1: Address = Sha256::digest(&pubk1.serialize()[1..])[12..32]
+            .try_into()
+            .unwrap();
 
         let privk2 = SecretKey::new(&mut OsRng);
         let pubk2 = privk2.public_key(&secp);
-        let addr2: Address = Sha256::digest(&pubk2.serialize()[1..])[12..32].try_into().unwrap();
+        let addr2: Address = Sha256::digest(&pubk2.serialize()[1..])[12..32]
+            .try_into()
+            .unwrap();
 
         let rec1 = random_address();
         let rec2 = random_address();
@@ -571,9 +608,20 @@ mod tests {
         funded_account(&mut state, addr1, 1_000_000);
         funded_account(&mut state, addr2, 1_000_000);
 
-        let tx1 = sign_tx(Transaction::new_transfer(addr1, rec1, 100, 0, 21000, 1), &privk1);
-        let tx2 = sign_tx(Transaction::new_transfer(addr2, rec2, 200, 0, 21000, 1), &privk2);
-        let receipts = execute_block_transactions_parallel(vec![tx1.clone(), tx2.clone()], &mut state, &mut registry, storage.clone());
+        let tx1 = sign_tx(
+            Transaction::new_transfer(addr1, rec1, 100, 0, 21000, 1),
+            &privk1,
+        );
+        let tx2 = sign_tx(
+            Transaction::new_transfer(addr2, rec2, 200, 0, 21000, 1),
+            &privk2,
+        );
+        let receipts = execute_block_transactions_parallel(
+            vec![tx1.clone(), tx2.clone()],
+            &mut state,
+            &mut registry,
+            storage.clone(),
+        );
 
         assert_eq!(receipts.len(), 2);
         assert!(receipts.iter().all(|r| r.success));
@@ -591,16 +639,29 @@ mod tests {
         let secp = Secp256k1::new();
         let privk = SecretKey::new(&mut OsRng);
         let pubk = privk.public_key(&secp);
-        let addr: Address = Sha256::digest(&pubk.serialize()[1..])[12..32].try_into().unwrap();
+        let addr: Address = Sha256::digest(&pubk.serialize()[1..])[12..32]
+            .try_into()
+            .unwrap();
         let rec_a = random_address();
         let rec_b = random_address();
 
         funded_account(&mut state, addr, 1_000_000);
 
-        let tx1 = sign_tx(Transaction::new_transfer(addr, rec_a, 100, 0, 21000, 1), &privk);
+        let tx1 = sign_tx(
+            Transaction::new_transfer(addr, rec_a, 100, 0, 21000, 1),
+            &privk,
+        );
         // second tx should use the next nonce to be valid after tx1
-        let tx2 = sign_tx(Transaction::new_transfer(addr, rec_b, 200, 1, 21000, 1), &privk);
-        let receipts = execute_block_transactions_parallel(vec![tx1.clone(), tx2.clone()], &mut state, &mut registry, storage.clone());
+        let tx2 = sign_tx(
+            Transaction::new_transfer(addr, rec_b, 200, 1, 21000, 1),
+            &privk,
+        );
+        let receipts = execute_block_transactions_parallel(
+            vec![tx1.clone(), tx2.clone()],
+            &mut state,
+            &mut registry,
+            storage.clone(),
+        );
 
         // both should succeed but one will run after the other because they conflict
         assert_eq!(receipts.len(), 2);
@@ -620,19 +681,44 @@ mod tests {
         let secp = Secp256k1::new();
         let privk = SecretKey::new(&mut OsRng);
         let pubk = privk.public_key(&secp);
-        let addr: Address = Sha256::digest(&pubk.serialize()[1..])[12..32].try_into().unwrap();
+        let addr: Address = Sha256::digest(&pubk.serialize()[1..])[12..32]
+            .try_into()
+            .unwrap();
         funded_account(&mut state, addr, 1_000_000);
 
         // create a trivial wasm module that exports a function "foo" that does nothing
         let wat = r#"(module (func (export "foo") (nop)))"#;
         let wasm = parse_str(wat).unwrap();
 
-        let deploy_tx = sign_tx(Transaction::new_deploy(addr, wasm.clone(), vec![], 0, 100000, 1), &privk);
-        let call_tx = sign_tx(Transaction::new_call(addr, deploy_tx.hash()[0..20].try_into().unwrap(), "foo".to_string(), vec![], 1, 100000, 1), &privk);
-        let receipts = execute_block_transactions_parallel(vec![deploy_tx.clone(), call_tx.clone()], &mut state, &mut registry, storage.clone());
+        let deploy_tx = sign_tx(
+            Transaction::new_deploy(addr, wasm.clone(), vec![], 0, 100000, 1),
+            &privk,
+        );
+        let call_tx = sign_tx(
+            Transaction::new_call(
+                addr,
+                deploy_tx.hash()[0..20].try_into().unwrap(),
+                "foo".to_string(),
+                vec![],
+                1,
+                100000,
+                1,
+            ),
+            &privk,
+        );
+        let receipts = execute_block_transactions_parallel(
+            vec![deploy_tx.clone(), call_tx.clone()],
+            &mut state,
+            &mut registry,
+            storage.clone(),
+        );
 
         assert_eq!(receipts.len(), 2);
-        assert!(receipts[0].success, "Deploy failed: {:?}", receipts[0].error);
+        assert!(
+            receipts[0].success,
+            "Deploy failed: {:?}",
+            receipts[0].error
+        );
         assert!(receipts[1].success, "Call failed: {:?}", receipts[1].error);
         assert!(receipts[0].gas_used > 0);
         assert!(receipts[1].gas_used > 0);
@@ -652,11 +738,21 @@ mod tests {
         let secp = Secp256k1::new();
         let privk = SecretKey::new(&mut OsRng);
         let pubk = privk.public_key(&secp);
-        let addr: Address = Sha256::digest(&pubk.serialize()[1..])[12..32].try_into().unwrap();
+        let addr: Address = Sha256::digest(&pubk.serialize()[1..])[12..32]
+            .try_into()
+            .unwrap();
         funded_account(&mut state, addr, 1_000_000);
 
-        let tx = sign_tx(Transaction::new_transfer(addr, random_address(), 100, 0, 21000, 2), &privk);
-        let receipts = execute_block_transactions_parallel(vec![tx.clone()], &mut state, &mut registry, storage.clone());
+        let tx = sign_tx(
+            Transaction::new_transfer(addr, random_address(), 100, 0, 21000, 2),
+            &privk,
+        );
+        let receipts = execute_block_transactions_parallel(
+            vec![tx.clone()],
+            &mut state,
+            &mut registry,
+            storage.clone(),
+        );
         assert_eq!(receipts.len(), 1);
         assert!(receipts[0].success);
         assert_eq!(receipts[0].gas_used, 21000);

@@ -1,6 +1,5 @@
-/// Configuration loader untuk Cytah-Speed node
+/// Configuration loader untuk Siput node
 /// Mendukung loading dari config.toml dengan default fallback
-
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use toml;
@@ -145,7 +144,7 @@ impl Default for NodeConfig {
             node: NodeSettings {
                 node_id: String::new(),
                 data_dir: "./data".to_string(),
-                node_name: "cytah-node".to_string(),
+                node_name: "siput-node".to_string(),
                 enable_rpc: true,
             },
         }
@@ -157,20 +156,17 @@ impl NodeConfig {
     /// Fallback ke defaults jika file tidak ditemukan
     pub fn load_or_default(config_path: &str) -> Result<Self, String> {
         let path = Path::new(config_path);
-        
+
         if !path.exists() {
-            tracing::warn!(
-                "Config file not found at {}, using defaults",
-                config_path
-            );
+            tracing::warn!("Config file not found at {}, using defaults", config_path);
             return Ok(Self::default());
         }
 
         let content = std::fs::read_to_string(path)
             .map_err(|e| format!("Failed to read config file: {}", e))?;
 
-        let config: Self = toml::from_str(&content)
-            .map_err(|e| format!("Failed to parse config file: {}", e))?;
+        let config: Self =
+            toml::from_str(&content).map_err(|e| format!("Failed to parse config file: {}", e))?;
 
         tracing::info!("Configuration loaded from {}", config_path);
         Ok(config)
@@ -222,7 +218,7 @@ impl NodeConfig {
     /// Print configuration summary untuk debugging
     pub fn print_summary(&self) {
         println!("\n╔════════════════════════════════════════════╗");
-        println!("║ Cytah-Speed Node Configuration             ║");
+        println!("║ Siput Node Configuration             ║");
         println!("╚════════════════════════════════════════════╝");
         println!("\n[Network]");
         println!("  Listen Address: {}", self.network.listen_addr);
@@ -233,7 +229,10 @@ impl NodeConfig {
 
         println!("\n[Consensus]");
         println!("  Block Interval: {} ms", self.consensus.block_interval);
-        println!("  Confirmation Depth: {} blocks", self.consensus.confirmation_depth);
+        println!(
+            "  Confirmation Depth: {} blocks",
+            self.consensus.confirmation_depth
+        );
         println!("  Blue Set Size: {}", self.consensus.blue_set_size);
 
         println!("\n[Storage]");
@@ -243,7 +242,10 @@ impl NodeConfig {
         println!("  Pruning Enabled: {}", self.storage.pruning.enabled);
 
         println!("\n[Synchronization]");
-        println!("  Periodic Check Interval: {} seconds", self.sync.periodic_check_interval);
+        println!(
+            "  Periodic Check Interval: {} seconds",
+            self.sync.periodic_check_interval
+        );
         println!("  Fast State Sync: {}", self.sync.state.enable_fast_sync);
         println!("  Max Pending Requests: {}", self.sync.max_pending_requests);
 

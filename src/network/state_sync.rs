@@ -1,11 +1,11 @@
-use std::sync::Arc;
+use crate::core::BlockHash;
+use crate::network::message::NetworkMessage;
+use crate::state::state_manager::StateManager;
+use libp2p::PeerId;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use crate::state::state_manager::StateManager;
-use crate::core::BlockHash;
-use libp2p::PeerId;
+use std::sync::Arc;
 use tokio::sync::mpsc;
-use crate::network::message::NetworkMessage;
 
 /// State synchronization untuk fast catch-up
 /// Memungkinkan node yang jauh tertinggal untuk sync state secara cepat
@@ -24,10 +24,14 @@ pub struct StateSnapshot {
 
 impl StateSnapshot {
     /// Buat snapshot dari current state manager
-    pub fn from_state_manager(state: &StateManager, block_height: u64, block_hash: BlockHash) -> Result<Self, String> {
+    pub fn from_state_manager(
+        state: &StateManager,
+        block_height: u64,
+        block_hash: BlockHash,
+    ) -> Result<Self, String> {
         let state_root = state.get_state_root();
-        let state_data = bincode::serialize(state)
-            .map_err(|e| format!("Failed to serialize state: {}", e))?;
+        let state_data =
+            bincode::serialize(state).map_err(|e| format!("Failed to serialize state: {}", e))?;
 
         Ok(StateSnapshot {
             state_root,
@@ -47,7 +51,7 @@ impl StateSnapshot {
     pub fn validate(&self) -> Result<(), String> {
         // Verify state can be deserialized
         let _state = self.restore_to_state_manager()?;
-        
+
         // Verify state root matches
         if _state.get_state_root() != self.state_root {
             return Err("State root mismatch after deserialization".to_string());
@@ -81,7 +85,7 @@ impl StateSyncManager {
         message_sender: mpsc::UnboundedSender<(PeerId, NetworkMessage)>,
     ) -> Self {
         let current_root = state.read().get_state_root();
-        
+
         Self {
             state,
             last_synced_root: Arc::new(RwLock::new(current_root)),
@@ -94,18 +98,19 @@ impl StateSyncManager {
     /// Kirim request untuk latest state snapshot
     pub async fn request_state_sync(&self, peer: PeerId) -> Result<(), String> {
         let mut in_progress = self.sync_in_progress.write();
-        
+
         if *in_progress {
             return Err("State sync already in progress".to_string());
         }
-        
+
         *in_progress = true;
         drop(in_progress);
 
         tracing::info!("Requesting state sync from peer {}", peer);
-        
+
         let message = NetworkMessage::RequestState;
-        self.message_sender.send((peer, message))
+        self.message_sender
+            .send((peer, message))
             .map_err(|e| format!("Failed to send state request: {}", e))?;
 
         Ok(())
@@ -117,7 +122,7 @@ impl StateSyncManager {
         snapshot.validate()?;
 
         let current_state = self.state.read().get_state_root();
-        
+
         // Jika snapshot sudah ada di local state, skip
         if snapshot.state_root == current_state {
             tracing::debug!("Snapshot already in sync with local state");
@@ -143,12 +148,19 @@ impl StateSyncManager {
 
         *self.sync_in_progress.write() = false;
 
-        tracing::info!("State sync completed at block height {}", snapshot.block_height);
+        tracing::info!(
+            "State sync completed at block height {}",
+            snapshot.block_height
+        );
         Ok(())
     }
 
     /// Create snapshot dari current state (untuk sharing dengan peers)
-    pub fn create_snapshot(&self, block_height: u64, block_hash: BlockHash) -> Result<StateSnapshot, String> {
+    pub fn create_snapshot(
+        &self,
+        block_height: u64,
+        block_hash: BlockHash,
+    ) -> Result<StateSnapshot, String> {
         let state = self.state.read();
         StateSnapshot::from_state_manager(&*state, block_height, block_hash)
     }
@@ -185,7 +197,7 @@ mod tests {
         let state = StateManager::new();
         let snapshot = StateSnapshot::from_state_manager(&state, 100, [0; 32])
             .expect("Should create snapshot");
-        
+
         assert_eq!(snapshot.block_height, 100);
         assert!(snapshot.validate().is_ok());
     }
@@ -193,12 +205,13 @@ mod tests {
     #[test]
     fn test_snapshot_restore() {
         let state = StateManager::new();
-        let snapshot = StateSnapshot::from_state_manager(&state, 50, [1; 32])
-            .expect("Should create snapshot");
-        
-        let restored = snapshot.restore_to_state_manager()
+        let snapshot =
+            StateSnapshot::from_state_manager(&state, 50, [1; 32]).expect("Should create snapshot");
+
+        let restored = snapshot
+            .restore_to_state_manager()
             .expect("Should restore state");
-        
+
         assert_eq!(restored.get_state_root(), state.get_state_root());
     }
 }

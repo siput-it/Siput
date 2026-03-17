@@ -1,10 +1,10 @@
-use std::collections::{HashMap, VecDeque};
-use std::sync::Arc;
-use parking_lot::RwLock;
+use super::blue_set::{BlueSetManager, BlueSetResult};
+use super::ghostdag::GhostDagManager;
 use crate::core::{Block, BlockHash};
 use crate::dag::BlockDAG;
-use super::ghostdag::GhostDagManager;
-use super::blue_set::{BlueSetManager, BlueSetResult};
+use parking_lot::RwLock;
+use std::collections::VecDeque;
+use std::sync::Arc;
 
 /// Difficulty adjustment algorithm (DAA) helpers.
 ///
@@ -22,7 +22,7 @@ use super::blue_set::{BlueSetManager, BlueSetResult};
 const DAA_WINDOW: usize = 263;
 const TARGET_BLOCK_TIME: u64 = 1; // 1 second per block
 const MIN_ADJUST_RATIO: f64 = 0.25; // no more than 4x down
-const MAX_ADJUST_RATIO: f64 = 4.0;  // no more than 4x up
+const MAX_ADJUST_RATIO: f64 = 4.0; // no more than 4x up
 const MAX_GAP: u64 = TARGET_BLOCK_TIME * 4; // clamp individual gap to 4s
 
 /// Configuration for DAA manager
@@ -50,7 +50,7 @@ impl Default for DaaConfig {
             max_difficulty: u32::MAX / 4,
             ema_alpha: 0.1,
             timestamp_future_limit: 7200, // 2 hours
-            timestamp_past_limit: 86400, // 24 hours
+            timestamp_past_limit: 86400,  // 24 hours
             burst_threshold_blocks: 10,
             burst_adjustment_multiplier: 2.0,
         }
@@ -79,7 +79,7 @@ pub struct DaaWindow {
 pub struct DaaManager {
     config: DaaConfig,
     dag: Arc<RwLock<BlockDAG>>,
-    ghostdag: Arc<GhostDagManager>,
+    _ghostdag: Arc<GhostDagManager>,
     blue_set: Arc<BlueSetManager>,
     state: Arc<RwLock<DifficultyState>>,
     window: Arc<RwLock<DaaWindow>>,
@@ -111,7 +111,7 @@ impl DaaManager {
         DaaManager {
             config,
             dag,
-            ghostdag,
+            _ghostdag: ghostdag,
             blue_set,
             state: Arc::new(RwLock::new(initial_state)),
             window: Arc::new(RwLock::new(window)),
@@ -252,7 +252,11 @@ impl DaaManager {
     }
 
     /// Compute block rate from window
-    async fn compute_block_rate(&self, window_data: &[(u64, u64)], median_time: u64) -> Result<f64, String> {
+    async fn compute_block_rate(
+        &self,
+        window_data: &[(u64, u64)],
+        _median_time: u64,
+    ) -> Result<f64, String> {
         if window_data.len() < 2 {
             return Ok(1.0 / self.config.target_block_time as f64);
         }
@@ -265,7 +269,7 @@ impl DaaManager {
         }
 
         let actual_time_span = last_time - first_time;
-        let expected_time_span = (window_data.len() - 1) as u64 * self.config.target_block_time;
+        let _expected_time_span = (window_data.len() - 1) as u64 * self.config.target_block_time;
 
         // Adjust for blue score growth
         let blue_score_growth = window_data.last().unwrap().1 as f64 - window_data[0].1 as f64;
@@ -287,7 +291,7 @@ impl DaaManager {
         // Merge rate factor
         let mut merge_rate = 0.0;
         for i in 0..tips.len() {
-            for j in (i+1)..tips.len() {
+            for j in (i + 1)..tips.len() {
                 let merge_set = match self.blue_set.compute_merge_set(&tips[i], &tips[j]).await {
                     BlueSetResult::Ok(set) => set,
                     BlueSetResult::Err(e) => return Err(e),
@@ -333,8 +337,13 @@ impl DaaManager {
     }
 
     /// Compute burst mining adjustment
-    fn compute_burst_adjustment(&self, window_data: &[(u64, u64)], current_timestamp: u64) -> Result<f64, String> {
-        let recent_window = window_data.iter()
+    fn compute_burst_adjustment(
+        &self,
+        window_data: &[(u64, u64)],
+        current_timestamp: u64,
+    ) -> Result<f64, String> {
+        let recent_window = window_data
+            .iter()
             .rev()
             .take(self.config.burst_threshold_blocks)
             .collect::<Vec<_>>();
@@ -344,7 +353,8 @@ impl DaaManager {
         }
 
         let recent_time_span = current_timestamp - recent_window.last().unwrap().0;
-        let expected_time = self.config.burst_threshold_blocks as u64 * self.config.target_block_time;
+        let expected_time =
+            self.config.burst_threshold_blocks as u64 * self.config.target_block_time;
 
         if recent_time_span < expected_time / 2 {
             // Burst detected, increase difficulty
@@ -363,7 +373,11 @@ impl DaaManager {
     }
 
     /// Update difficulty state after block acceptance
-    pub async fn update_difficulty_state(&self, new_difficulty: u32, timestamp: u64) -> Result<(), String> {
+    pub async fn update_difficulty_state(
+        &self,
+        new_difficulty: u32,
+        timestamp: u64,
+    ) -> Result<(), String> {
         let mut state = self.state.write();
         state.current_difficulty = new_difficulty;
         state.last_update_timestamp = timestamp;
@@ -385,8 +399,8 @@ impl DaaManager {
         if let Some(store) = &self.persistent_store {
             let db = store.read();
             if let Ok(Some(data)) = db.get(b"difficulty_state") {
-                let loaded_state: DifficultyState = bincode::deserialize(&data)
-                    .map_err(|e| e.to_string())?;
+                let loaded_state: DifficultyState =
+                    bincode::deserialize(&data).map_err(|e| e.to_string())?;
                 *self.state.write() = loaded_state;
             }
         }
@@ -412,7 +426,7 @@ impl DaaManager {
     }
 
     /// Prune old window data for memory management
-    pub async fn prune_window(&self, pruning_point: &BlockHash) {
+    pub async fn prune_window(&self, _pruning_point: &BlockHash) {
         // In a full implementation, would remove blocks below pruning point
         // For now, just maintain window size
         let mut window = self.window.write();

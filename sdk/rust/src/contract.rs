@@ -1,8 +1,8 @@
-use cytah_core::Address;
-use crate::client::{Client, DeployContractResult, CallContractResult};
+use crate::client::{CallContractResult, Client, DeployContractResult};
 use crate::errors::SdkError;
+use siput_core::Address;
 
-/// High-level contract helper that speaks to a Cytah-Speed node.
+/// High-level contract helper that speaks to a Siput node.
 ///
 /// This wrapper provides a small convenience layer around the RPC contract
 /// endpoints (deploy/call).

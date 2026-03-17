@@ -1,9 +1,9 @@
-use std::sync::Arc;
 use parking_lot::RwLock;
-use tokio::time::{Duration, Instant};
+use std::sync::Arc;
+use tokio::time::Instant;
 
-use crate::node::{NodeRuntime, PeerInfo, SystemMetrics};
 use crate::core::Transaction;
+use crate::node::NodeRuntime;
 use secp256k1::SecretKey;
 
 /// Production-grade CLI interface untuk node dengan fitur advanced
@@ -49,9 +49,15 @@ impl CLIInterface {
 
     /// Jalankan CLI
     pub async fn run(&self) -> Result<(), String> {
-        println!("=== Cytah-Speed Production CLI ===");
-        println!("Node uptime: {} seconds", self.metrics.read().uptime_seconds());
-        println!("Transactions processed: {}", self.metrics.read().transactions_processed);
+        println!("=== Siput Production CLI ===");
+        println!(
+            "Node uptime: {} seconds",
+            self.metrics.read().uptime_seconds()
+        );
+        println!(
+            "Transactions processed: {}",
+            self.metrics.read().transactions_processed
+        );
         println!("Blocks mined: {}", self.metrics.read().blocks_mined);
         println!();
 
@@ -165,21 +171,27 @@ impl CLIInterface {
 
         let mut amount_str = String::new();
         io::stdin().read_line(&mut amount_str).ok();
-        let amount: u64 = amount_str.trim().parse().map_err(|e: std::num::ParseIntError| e.to_string())?;
+        let amount: u64 = amount_str
+            .trim()
+            .parse()
+            .map_err(|e: std::num::ParseIntError| e.to_string())?;
 
         print!("Nonce: ");
         io::stdout().flush().ok();
 
         let mut nonce_str = String::new();
         io::stdin().read_line(&mut nonce_str).ok();
-        let nonce: u64 = nonce_str.trim().parse().map_err(|e: std::num::ParseIntError| e.to_string())?;
+        let nonce: u64 = nonce_str
+            .trim()
+            .parse()
+            .map_err(|e: std::num::ParseIntError| e.to_string())?;
 
         // Create and sign transaction
         let mut tx = Transaction::new_transfer(from, to, amount, nonce, 21000, 1);
 
         // Sign dengan test key
-        let secret_key = SecretKey::from_slice(&[1; 32])
-            .map_err(|_| "Failed to create secret key")?;
+        let secret_key =
+            SecretKey::from_slice(&[1; 32]).map_err(|_| "Failed to create secret key")?;
         tx.sign(&secret_key)?;
 
         // Add ke node
@@ -237,7 +249,10 @@ impl CLIInterface {
             None => println!("No finalized blocks yet"),
         }
 
-        println!("Confirmation depth: {}", node.finality_engine.confirmation_depth);
+        println!(
+            "Confirmation depth: {}",
+            node.finality_engine.confirmation_depth
+        );
 
         Ok(())
     }
@@ -366,11 +381,13 @@ impl CLIInterface {
 
         println!("Connected peers: {}", peers.len());
         for (i, peer) in peers.iter().enumerate() {
-            println!("  [{}] ID: {}, Address: {}, Status: {}",
-                    i + 1,
-                    peer.id,
-                    peer.address,
-                    peer.status);
+            println!(
+                "  [{}] ID: {}, Address: {}, Status: {}",
+                i + 1,
+                peer.id,
+                peer.address,
+                peer.status
+            );
         }
 
         if peers.is_empty() {
@@ -419,7 +436,10 @@ impl CLIInterface {
         let window: usize = input.trim().parse().unwrap_or(1000);
 
         // Trigger storage pruning
-        let pruned_blocks = node.prune_storage(window).await.map_err(|e| e.to_string())?;
+        let pruned_blocks = node
+            .prune_storage(window)
+            .await
+            .map_err(|e| e.to_string())?;
 
         println!("✓ Storage pruned successfully");
         println!("Removed {} old blocks", pruned_blocks);
@@ -451,7 +471,10 @@ impl CLIInterface {
         let hash: [u8; 32] = hash_vec.try_into().map_err(|_| "Invalid hash length")?;
 
         // Validate transaction
-        let is_valid = node.validate_transaction(&hash).await.map_err(|e| e.to_string())?;
+        let is_valid = node
+            .validate_transaction(&hash)
+            .await
+            .map_err(|e| e.to_string())?;
 
         if is_valid {
             println!("✓ Transaction is valid");
@@ -479,10 +502,7 @@ mod tests {
     #[test]
     fn test_address_parsing() {
         let addr_str = "0102030405060708090a0b0c0d0e0f1011121314";
-        let addr: [u8; 20] = hex::decode(addr_str)
-            .unwrap()
-            .try_into()
-            .unwrap();
+        let addr: [u8; 20] = hex::decode(addr_str).unwrap().try_into().unwrap();
         assert_eq!(addr.len(), 20);
     }
 }

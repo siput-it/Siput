@@ -1,10 +1,10 @@
-INTERACTIVE CLI IMPLEMENTATION – CYTAH-SPEED
+INTERACTIVE CLI IMPLEMENTATION – SIPUT
 
 Objective
 
 Refactor the current CLI command-based interface into an interactive numeric menu system.
 
-The CLI must allow users to run Cytah-Speed features by pressing numbers + Enter.
+The CLI must allow users to run Siput features by pressing numbers + Enter.
 
 No mock implementations are allowed.
 All menu actions must call real runtime logic already implemented in the project.
@@ -19,7 +19,7 @@ cargo run
 
 The CLI must display:
 
-=== CYTAH SPEED MAIN MENU ===
+=== SIPUT MAIN MENU ===
 
 1. Node & Mining
 2. Transactions
@@ -157,7 +157,7 @@ Requirements
 
                   Completion Criteria
 
-                  - User can fully operate Cytah-Speed node using only numeric input.
+                  - User can fully operate Siput node using only numeric input.
                   - Mining can be started without restarting CLI.
                   - Transactions can be sent while node is running.
                   - Contracts can be deployed and executed.

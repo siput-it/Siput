@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tower_http::cors::CorsLayer;
 
-use crate::events::{EventBus, Event};
+use crate::events::{Event, EventBus};
 
 /// WebSocket RPC server for real-time blockchain events
 pub struct WebSocketServer {
@@ -245,7 +245,6 @@ async fn handle_transactions_socket(socket: WebSocket, server: Arc<WebSocketServ
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::SocketAddr;
 
     #[tokio::test]
     async fn test_websocket_server_creation() {
@@ -259,11 +258,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_ws_message_serialization() {
-        let event = Event::new_block(
-            crate::core::Block::default(),
-            1,
-            "test_node".to_string(),
-        );
+        let event = Event::new_block(crate::core::Block::default(), 1, "test_node".to_string());
 
         let ws_msg = WsMessage::Event(event);
         let json = serde_json::to_string(&ws_msg).unwrap();

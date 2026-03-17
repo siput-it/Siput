@@ -1,6 +1,6 @@
-use std::collections::{HashMap, HashSet, VecDeque};
 use crate::core::{Block, BlockHash};
 use crate::storage::BlockStore;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// DAG Index for efficient traversal and parent/child lookups
 #[derive(Clone, Debug)]
@@ -54,11 +54,7 @@ impl DAGIndex {
     }
 
     /// Get all children recursively
-    pub fn get_all_descendants(
-        &self,
-        hash: &BlockHash,
-        _store: &BlockStore,
-    ) -> HashSet<BlockHash> {
+    pub fn get_all_descendants(&self, hash: &BlockHash, _store: &BlockStore) -> HashSet<BlockHash> {
         let mut descendants = HashSet::new();
         let mut queue = VecDeque::new();
         queue.push_back(hash.clone());
@@ -76,11 +72,7 @@ impl DAGIndex {
     }
 
     /// Get all ancestors of a block recursively
-    pub fn get_all_ancestors(
-        &self,
-        hash: &BlockHash,
-        store: &BlockStore,
-    ) -> HashSet<BlockHash> {
+    pub fn get_all_ancestors(&self, hash: &BlockHash, store: &BlockStore) -> HashSet<BlockHash> {
         let mut ancestors = HashSet::new();
         let mut queue = VecDeque::new();
         queue.push_back(hash.clone());
@@ -129,7 +121,12 @@ impl DAGIndex {
     }
 
     /// Find Lowest Common Ancestor (LCA) of two blocks
-    pub fn find_lca(&self, hash1: &BlockHash, hash2: &BlockHash, store: &BlockStore) -> Option<BlockHash> {
+    pub fn find_lca(
+        &self,
+        hash1: &BlockHash,
+        hash2: &BlockHash,
+        store: &BlockStore,
+    ) -> Option<BlockHash> {
         let ancestors1 = self.get_all_ancestors(hash1, store);
         let mut queue = VecDeque::new();
         queue.push_back(hash2.clone());
@@ -250,7 +247,12 @@ impl DAGIndex {
     }
 
     /// Check if hash1 is ancestor of hash2
-    pub fn is_ancestor(&self, ancestor_hash: &BlockHash, block_hash: &BlockHash, store: &BlockStore) -> bool {
+    pub fn is_ancestor(
+        &self,
+        ancestor_hash: &BlockHash,
+        block_hash: &BlockHash,
+        store: &BlockStore,
+    ) -> bool {
         let ancestors = self.get_all_ancestors(block_hash, store);
         ancestors.contains(ancestor_hash)
     }
@@ -296,12 +298,21 @@ mod tests {
         }
         let amount = 100 + seed_bytes.len() as u64;
         let tx = Transaction::new(from, to, amount, 0, 21000, 1);
-        Block::new(parents, 1000 + hash_seed.len() as u64, vec![tx], 42, 0, 0, [0;20], [0;32])
+        Block::new(
+            parents,
+            1000 + hash_seed.len() as u64,
+            vec![tx],
+            42,
+            0,
+            0,
+            [0; 20],
+            [0; 32],
+        )
     }
 
     #[test]
     fn test_build_index_from_store() {
-        let mut store = BlockStore::new();
+        let store = BlockStore::new();
         let block1 = create_test_block("block1", vec![]);
         let block2 = create_test_block("block2", vec![block1.hash.clone()]);
 
@@ -314,7 +325,7 @@ mod tests {
 
     #[test]
     fn test_get_children() {
-        let mut store = BlockStore::new();
+        let store = BlockStore::new();
         let parent = create_test_block("parent", vec![]);
         let child1 = create_test_block("child1", vec![parent.hash.clone()]);
         let child2 = create_test_block("child2", vec![parent.hash.clone()]);
@@ -330,7 +341,7 @@ mod tests {
 
     #[test]
     fn test_get_all_descendants() {
-        let mut store = BlockStore::new();
+        let store = BlockStore::new();
         let genesis = create_test_block("genesis", vec![]);
         let child1 = create_test_block("child1", vec![genesis.hash.clone()]);
         let child2 = create_test_block("child2", vec![child1.hash.clone()]);
@@ -346,7 +357,7 @@ mod tests {
 
     #[test]
     fn test_is_ancestor() {
-        let mut store = BlockStore::new();
+        let store = BlockStore::new();
         let genesis = create_test_block("genesis", vec![]);
         let child = create_test_block("child", vec![genesis.hash.clone()]);
 
@@ -360,7 +371,7 @@ mod tests {
 
     #[test]
     fn test_topological_order() {
-        let mut store = BlockStore::new();
+        let store = BlockStore::new();
         let genesis = create_test_block("genesis", vec![]);
         let child = create_test_block("child", vec![genesis.hash.clone()]);
 
@@ -376,7 +387,7 @@ mod tests {
 
     #[test]
     fn test_find_lca() {
-        let mut store = BlockStore::new();
+        let store = BlockStore::new();
         let genesis = create_test_block("genesis", vec![]);
         let child1 = create_test_block("child1", vec![genesis.hash.clone()]);
         let child2 = create_test_block("child2", vec![genesis.hash.clone()]);

@@ -1,25 +1,25 @@
-# Cytah-Speed SDK Guide
+# Siput SDK Guide
 
-This guide shows how to use the built-in **Cytah-Speed SDK** to interact with a running node over the RPC API.
+This guide shows how to use the built-in **Siput SDK** to interact with a running node over the RPC API.
 
-> The SDK is part of the `cytah-core` crate and is available via `cytah_core::sdk` once you add `cytah-core` as a dependency.
+> The SDK is part of the `siput-core` crate and is available via `siput_core::sdk` once you add `siput-core` as a dependency.
 
 ---
 
 ## 1) Setup
 
-Add `cytah-core` to your `Cargo.toml`:
+Add `siput-core` to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-cytah-core = { path = "../" } # or a published version
+siput-core = { path = "../" } # or a published version
 ```
 
 Then in your code:
 
 ```rust
-use cytah_core::sdk::{Client, Wallet, TransactionBuilder};
-use cytah_core::core::Address;
+use siput_core::sdk::{Client, Wallet, TransactionBuilder};
+use siput_core::core::Address;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -36,7 +36,7 @@ async fn main() -> anyhow::Result<()> {
 
 ```rust
 let wallet = Wallet::create_wallet()?;
-println!("Address: cyt{}", hex::encode(wallet.address));
+println!("Address: spt{}", hex::encode(wallet.address));
 ```
 
 ### Import from an existing private key
@@ -113,10 +113,10 @@ println!("call status = {}", call_result.status);
 
 ## 6) Network Helpers
 
-Use `cytah_core::sdk::network::Network` when you need higher-level helpers like waiting for a tip height.
+Use `siput_core::sdk::network::Network` when you need higher-level helpers like waiting for a tip height.
 
 ```rust
-use cytah_core::sdk::network::Network;
+use siput_core::sdk::network::Network;
 
 let client = Client::new("http://127.0.0.1:8080");
 let net = Network::new(client);
@@ -128,4 +128,4 @@ net.wait_for_height(10, 20, 500).await?;
 ## Notes
 
 - The SDK uses the node's HTTP RPC API; make sure the node's RPC server is running (`rpc_addr` when starting the node).
-- Address encoding uses the `cyt<hex>` prefix that the node expects.
+- Address encoding uses the `spt<hex>` prefix that the node expects.

@@ -1,6 +1,6 @@
-# Cytah-Speed Ecosystem Guide
+# Siput Ecosystem Guide
 
-Welcome to the Cytah-Speed blockchain ecosystem! This comprehensive guide covers everything you need to build applications on Cytah-Speed, from wallets and dApps to explorers and analytics tools.
+Welcome to the Siput blockchain ecosystem! This comprehensive guide covers everything you need to build applications on Siput, from wallets and dApps to explorers and analytics tools.
 
 ## Table of Contents
 
@@ -17,7 +17,7 @@ Welcome to the Cytah-Speed blockchain ecosystem! This comprehensive guide covers
 
 ## Ecosystem Overview
 
-Cytah-Speed provides a complete developer ecosystem:
+Siput provides a complete developer ecosystem:
 
 ### Core Components
 - **Rust SDK** - Full-featured SDK for Rust applications
@@ -39,7 +39,7 @@ Cytah-Speed provides a complete developer ecosystem:
 ### Rust Wallet
 
 ```rust
-use cytah_core::sdk::{Wallet, Client, TransactionBuilder};
+use siput_core::sdk::{Wallet, Client, TransactionBuilder};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -76,15 +76,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ### JavaScript Wallet
 
 ```javascript
-// Connect to Cytah-Speed
-const provider = new CytahProvider('http://localhost:8080');
+// Connect to Siput
+const provider = new SiputProvider('http://localhost:8080');
 
 // Create wallet
-const wallet = CytahWallet.createWallet();
+const wallet = SiputWallet.createWallet();
 console.log('Address:', wallet.address);
 
 // Connect wallet extension (if available)
-const walletBridge = new CytahWalletBridge(provider);
+const walletBridge = new SiputWalletBridge(provider);
 await walletBridge.connectWallet();
 
 // Send transaction
@@ -104,7 +104,7 @@ console.log('Transaction hash:', signedTx.hash);
 ### Mobile Wallet
 
 ```rust
-use cytah_core::sdk::mobile::{MobileClient, MobileWallet};
+use siput_core::sdk::mobile::{MobileClient, MobileWallet};
 
 #[tokio::main]
 async fn mobile_wallet_example() -> Result<(), Box<dyn std::error::Error>> {
@@ -136,21 +136,21 @@ async fn mobile_wallet_example() -> Result<(), Box<dyn std::error::Error>> {
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Cytah-Speed dApp</title>
-    <script src="cytah-provider.js"></script>
-    <script src="cytah-events.js"></script>
-    <script src="cytah-wallet-bridge.js"></script>
+    <title>Siput dApp</title>
+    <script src="siput-provider.js"></script>
+    <script src="siput-events.js"></script>
+    <script src="siput-wallet-bridge.js"></script>
 </head>
 <body>
-    <h1>My Cytah-Speed dApp</h1>
+    <h1>My Siput dApp</h1>
     <button id="connect">Connect Wallet</button>
     <div id="balance"></div>
     <button id="send">Send Tokens</button>
 
     <script>
-        const provider = new CytahProvider('http://localhost:8080');
-        const walletBridge = new CytahWalletBridge(provider);
-        const events = new CytahEvents(provider);
+        const provider = new SiputProvider('http://localhost:8080');
+        const walletBridge = new SiputWalletBridge(provider);
+        const events = new SiputEvents(provider);
 
         // Connect wallet
         document.getElementById('connect').onclick = async () => {
@@ -209,7 +209,7 @@ async fn mobile_wallet_example() -> Result<(), Box<dyn std::error::Error>> {
 ### Rust dApp Backend
 
 ```rust
-use cytah_core::sdk::{Client, EventBus, EventListener, EventHandler};
+use siput_core::sdk::{Client, EventBus, EventListener, EventHandler};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -220,20 +220,20 @@ struct MyDApp {
 
 #[async_trait::async_trait]
 impl EventHandler for MyDApp {
-    async fn on_new_block(&self, event: cytah_core::sdk::events::Event) {
+    async fn on_new_block(&self, event: siput_core::sdk::events::Event) {
         let count = self.event_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         println!("Block #{}: {:?}", count, event);
     }
 
-    async fn on_new_transaction(&self, event: cytah_core::sdk::events::Event) {
+    async fn on_new_transaction(&self, event: siput_core::sdk::events::Event) {
         println!("New transaction: {:?}", event);
     }
 
-    async fn on_contract_event(&self, event: cytah_core::sdk::events::Event) {
+    async fn on_contract_event(&self, event: siput_core::sdk::events::Event) {
         println!("Contract event: {:?}", event);
     }
 
-    async fn on_peer_event(&self, event: cytah_core::sdk::events::Event) {
+    async fn on_peer_event(&self, event: siput_core::sdk::events::Event) {
         println!("Peer event: {:?}", event);
     }
 }
@@ -250,15 +250,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Set up event listeners
     let listener = EventListener::new(event_bus.clone(), "my_dapp".to_string());
-    let _subscriptions = cytah_core::sdk::events::create_listener_from_handler(
+    let _subscriptions = siput_core::sdk::events::create_listener_from_handler(
         event_bus,
         "my_dapp".to_string(),
         dapp,
     ).await;
 
     // Publish some test events (in real usage, events come from the node)
-    let test_event = cytah_core::sdk::events::Event::new_block(
-        cytah_core::core::Block::default(),
+    let test_event = siput_core::sdk::events::Event::new_block(
+        siput_core::core::Block::default(),
         1,
         "test".to_string(),
     );
@@ -274,11 +274,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### Writing Contracts
 
-Cytah-Speed uses WebAssembly (WASM) for smart contracts. Here's a simple token contract:
+Siput uses WebAssembly (WASM) for smart contracts. Here's a simple token contract:
 
 ```rust
 // contracts/token.rs
-use cytah_core::vm::host_functions::*;
+use siput_core::vm::host_functions::*;
 
 #[no_mangle]
 pub extern "C" fn init() {
@@ -323,7 +323,7 @@ pub extern "C" fn transfer() {
 ### Deploying Contracts
 
 ```rust
-use cytah_core::sdk::{Client, Wallet, ContractClient, TransactionBuilder};
+use siput_core::sdk::{Client, Wallet, ContractClient, TransactionBuilder};
 
 #[tokio::main]
 async fn deploy_contract() -> Result<(), Box<dyn std::error::Error>> {
@@ -352,7 +352,7 @@ async fn deploy_contract() -> Result<(), Box<dyn std::error::Error>> {
 ### Calling Contracts
 
 ```rust
-use cytah_core::sdk::ContractClient;
+use siput_core::sdk::ContractClient;
 
 #[tokio::main]
 async fn call_contract() -> Result<(), Box<dyn std::error::Error>> {
@@ -418,7 +418,7 @@ The devnet provides a local development environment:
 ### Real-time Event Subscriptions
 
 ```rust
-use cytah_core::sdk::{EventBus, EventListener, EventHandler};
+use siput_core::sdk::{EventBus, EventListener, EventHandler};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -426,19 +426,19 @@ struct EventProcessor;
 
 #[async_trait::async_trait]
 impl EventHandler for EventProcessor {
-    async fn on_new_block(&self, event: cytah_core::sdk::events::Event) {
+    async fn on_new_block(&self, event: siput_core::sdk::events::Event) {
         println!("New block: {:?}", event);
     }
 
-    async fn on_new_transaction(&self, event: cytah_core::sdk::events::Event) {
+    async fn on_new_transaction(&self, event: siput_core::sdk::events::Event) {
         println!("New transaction: {:?}", event);
     }
 
-    async fn on_contract_event(&self, event: cytah_core::sdk::events::Event) {
+    async fn on_contract_event(&self, event: siput_core::sdk::events::Event) {
         println!("Contract event: {:?}", event);
     }
 
-    async fn on_peer_event(&self, event: cytah_core::sdk::events::Event) {
+    async fn on_peer_event(&self, event: siput_core::sdk::events::Event) {
         println!("Peer event: {:?}", event);
     }
 }
@@ -449,7 +449,7 @@ async fn event_example() -> Result<(), Box<dyn std::error::Error>> {
     let processor = EventProcessor {};
 
     // Create listener and subscribe to all events
-    let subscriptions = cytah_core::sdk::events::create_listener_from_handler(
+    let subscriptions = siput_core::sdk::events::create_listener_from_handler(
         event_bus.clone(),
         "my_app".to_string(),
         processor,
@@ -459,8 +459,8 @@ async fn event_example() -> Result<(), Box<dyn std::error::Error>> {
 
     // In a real application, events would come from the node
     // Here we simulate an event
-    let test_event = cytah_core::sdk::events::Event::new_block(
-        cytah_core::core::Block::default(),
+    let test_event = siput_core::sdk::events::Event::new_block(
+        siput_core::core::Block::default(),
         1,
         "node1".to_string(),
     );
@@ -480,7 +480,7 @@ async fn event_example() -> Result<(), Box<dyn std::error::Error>> {
 const ws = new WebSocket('ws://localhost:8080/events');
 
 ws.onopen = () => {
-    console.log('Connected to Cytah-Speed events');
+    console.log('Connected to Siput events');
 
     // Subscribe to specific events
     ws.send(JSON.stringify({
@@ -508,7 +508,7 @@ ws.onclose = () => {
 ### Using the Blockchain Indexer
 
 ```rust
-use cytah_core::indexer::{BlockIndexer, TransactionIndexer, AddressIndexer};
+use siput_core::indexer::{BlockIndexer, TransactionIndexer, AddressIndexer};
 
 #[tokio::main]
 async fn explorer_example() -> Result<(), Box<dyn std::error::Error>> {
@@ -518,7 +518,7 @@ async fn explorer_example() -> Result<(), Box<dyn std::error::Error>> {
     let address_indexer = AddressIndexer::new("./data/addresses")?;
 
     // Index some data (normally done by background process)
-    let block = cytah_core::core::Block::default();
+    let block = siput_core::core::Block::default();
     block_indexer.index_block(&block)?;
 
     // Query indexed data
@@ -537,7 +537,7 @@ async fn explorer_example() -> Result<(), Box<dyn std::error::Error>> {
 
 ```rust
 use axum::{Router, routing::get, extract::Path};
-use cytah_core::indexer::{BlockIndexer, TransactionIndexer, AddressIndexer};
+use siput_core::indexer::{BlockIndexer, TransactionIndexer, AddressIndexer};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -611,7 +611,7 @@ async fn run_explorer() -> Result<(), Box<dyn std::error::Error>> {
 ### Transaction Analytics
 
 ```rust
-use cytah_core::indexer::TransactionIndexer;
+use siput_core::indexer::TransactionIndexer;
 
 struct TransactionAnalyzer {
     tx_indexer: TransactionIndexer,
@@ -642,7 +642,7 @@ struct NetworkStats {
 ### Gas Analytics
 
 ```rust
-use cytah_core::indexer::BlockIndexer;
+use siput_core::indexer::BlockIndexer;
 
 struct GasAnalyzer {
     block_indexer: BlockIndexer,
@@ -675,12 +675,12 @@ struct GasStats {
 The mobile SDK is optimized for resource-constrained environments:
 
 ```rust
-use cytah_core::sdk::mobile::{MobileClient, MobileWallet};
+use siput_core::sdk::mobile::{MobileClient, MobileWallet};
 
 #[tokio::main]
 async fn mobile_app_logic() -> Result<(), Box<dyn std::error::Error>> {
     // Lightweight mobile client with caching
-    let client = MobileClient::new("http://api.cytah-speed.com".to_string());
+    let client = MobileClient::new("http://api.siput.com".to_string());
 
     // Mobile-optimized wallet
     let wallet = MobileWallet::create()?;
@@ -700,7 +700,7 @@ async fn mobile_app_logic() -> Result<(), Box<dyn std::error::Error>> {
 
 ```rust
 // Mobile apps can subscribe to events with battery-efficient polling
-use cytah_core::sdk::mobile::MobileClient;
+use siput_core::sdk::mobile::MobileClient;
 
 struct MobileEventHandler {
     client: MobileClient,
@@ -760,7 +760,7 @@ impl MobileEventHandler {
 
 - **Documentation**: Check docs/ directory
 - **Examples**: Look at examples/ directory
-- **Community**: Join Cytah-Speed Discord/Forum
+- **Community**: Join Siput Discord/Forum
 - **Issues**: Report bugs on GitHub
 - **Contributing**: See CONTRIBUTING.md
 
@@ -773,6 +773,6 @@ impl MobileEventHandler {
 
 ---
 
-**Happy building on Cytah-Speed!** 🚀
+**Happy building on Siput!** 🚀
 
-The ecosystem is designed to be developer-friendly, secure, and scalable. Whether you're building a simple wallet or a complex dApp, Cytah-Speed provides the tools and infrastructure you need.
+The ecosystem is designed to be developer-friendly, secure, and scalable. Whether you're building a simple wallet or a complex dApp, Siput provides the tools and infrastructure you need.

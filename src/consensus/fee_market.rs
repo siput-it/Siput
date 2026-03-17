@@ -1,10 +1,10 @@
-use std::collections::{BinaryHeap, HashMap};
-use std::sync::Arc;
-use parking_lot::RwLock;
-use tokio::time::Instant;
-use crate::core::{Block, BlockHash, Transaction, Address};
+use crate::core::{Address, Transaction};
 use crate::dag::BlockDAG;
 use crate::mempool::TxDagMempool;
+use parking_lot::RwLock;
+use std::collections::{BinaryHeap, HashMap};
+use std::sync::Arc;
+use tokio::time::Instant;
 
 /// Fee market configuration
 #[derive(Clone, Debug)]
@@ -37,7 +37,9 @@ pub struct MempoolEntry {
 impl Ord for MempoolEntry {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         // Higher fee first, then earlier insertion time
-        other.effective_fee_per_byte.cmp(&self.effective_fee_per_byte)
+        other
+            .effective_fee_per_byte
+            .cmp(&self.effective_fee_per_byte)
             .then_with(|| self.inserted_at.cmp(&other.inserted_at))
     }
 }
@@ -173,7 +175,7 @@ impl FeeMarket {
 
     /// Remove transaction from fee market
     pub async fn remove_transaction(&self, tx_hash: &[u8; 32]) -> Result<(), String> {
-        let mempool = self.mempool.read();
+        let _mempool = self.mempool.read();
         // Note: TxDagMempool might not have remove method, assume it does or add
         // For now, just remove from sorted mempool
         let mut sorted = self.sorted_mempool.write();
@@ -182,7 +184,10 @@ impl FeeMarket {
     }
 
     /// Select transactions for block with fee priority
-    pub async fn select_transactions_for_block(&self, max_size: usize) -> Result<Vec<Arc<Transaction>>, String> {
+    pub async fn select_transactions_for_block(
+        &self,
+        max_size: usize,
+    ) -> Result<Vec<Arc<Transaction>>, String> {
         let sorted = self.sorted_mempool.read();
         let mut selected = Vec::new();
         let mut current_size = 0;
@@ -207,7 +212,8 @@ impl FeeMarket {
         let current_base = *self.base_fee.read();
 
         // Calculate congestion factor
-        let congestion_factor = (metrics.mempool_pressure + metrics.block_fullness + metrics.dag_density) / 3.0;
+        let congestion_factor =
+            (metrics.mempool_pressure + metrics.block_fullness + metrics.dag_density) / 3.0;
 
         // Adaptive formula
         let adjustment_ratio = 1.0 + congestion_factor * 0.1; // 10% max adjustment
@@ -257,7 +263,7 @@ impl FeeMarket {
     /// Update congestion metrics
     pub async fn update_congestion_metrics(&self) {
         let dag = self.dag.read();
-        let mempool = self.mempool.read();
+        let _mempool = self.mempool.read();
         let sorted = self.sorted_mempool.read();
 
         // Mempool pressure
@@ -274,7 +280,11 @@ impl FeeMarket {
                 count += 1;
             }
         }
-        let block_fullness = if count > 0 { total_fullness / count as f64 } else { 0.0 };
+        let block_fullness = if count > 0 {
+            total_fullness / count as f64
+        } else {
+            0.0
+        };
 
         // DAG density
         let total_blocks = dag.block_count();
@@ -305,7 +315,10 @@ impl FeeMarket {
     }
 
     /// Estimate block fee reward for miner
-    pub async fn estimate_block_fee_reward(&self, transactions: &[Arc<Transaction>]) -> Result<u64, String> {
+    pub async fn estimate_block_fee_reward(
+        &self,
+        transactions: &[Arc<Transaction>],
+    ) -> Result<u64, String> {
         let base_fee = *self.base_fee.read();
         let mut total_fees = 0u64;
 
@@ -403,7 +416,8 @@ pub fn next_base_fee(dag: &BlockDAG) -> u64 {
                 prev_base + prev_base * 10 / 100
             } else {
                 prev_base.saturating_sub(prev_base * 10 / 100)
-            }.max(BASE_FEE_MIN)
+            }
+            .max(BASE_FEE_MIN)
         } else {
             BASE_FEE_MIN
         }

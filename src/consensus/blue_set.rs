@@ -1,10 +1,10 @@
-use std::collections::{HashMap, HashSet, BTreeMap};
-use std::sync::Arc;
-use parking_lot::RwLock;
-use crate::core::BlockHash;
-use crate::dag::BlockDAG;
 use super::dag_traversal::DAGTraversal;
 use super::ghostdag::BlueWork;
+use crate::core::BlockHash;
+use crate::dag::BlockDAG;
+use parking_lot::RwLock;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// Blue set calculation for GHOSTDAG consensus
 /// A block is in the blue set if its anticone size is <= k
@@ -50,11 +50,7 @@ impl BlueSet {
     }
 
     /// Build red set (complement of blue set)
-    pub fn build_red_set(
-        &self,
-        dag: &BlockDAG,
-        reference_hash: &BlockHash,
-    ) -> HashSet<BlockHash> {
+    pub fn build_red_set(&self, dag: &BlockDAG, reference_hash: &BlockHash) -> HashSet<BlockHash> {
         let blue_set = self.build_blue_set(dag, reference_hash);
         let all_blocks = DAGTraversal::get_all_blocks(dag)
             .into_iter()
@@ -64,9 +60,16 @@ impl BlueSet {
     }
 
     /// Check if block is blue relative to reference
-    pub fn is_blue(&self, dag: &BlockDAG, block_hash: &BlockHash, reference_hash: &BlockHash) -> bool {
+    pub fn is_blue(
+        &self,
+        dag: &BlockDAG,
+        block_hash: &BlockHash,
+        reference_hash: &BlockHash,
+    ) -> bool {
         // Block must be ancestor or equal to reference to be blue
-        if block_hash != reference_hash && !DAGTraversal::is_ancestor(dag, block_hash, reference_hash) {
+        if block_hash != reference_hash
+            && !DAGTraversal::is_ancestor(dag, block_hash, reference_hash)
+        {
             return false;
         }
 
@@ -143,14 +146,10 @@ impl BlueSet {
     }
 
     /// Get blue set statistics
-    pub fn get_blue_set_stats(
-        &self,
-        dag: &BlockDAG,
-        reference_hash: &BlockHash,
-    ) -> BlueSetStats {
+    pub fn get_blue_set_stats(&self, dag: &BlockDAG, reference_hash: &BlockHash) -> BlueSetStats {
         let blue_set = self.build_blue_set(dag, reference_hash);
         let red_set = self.build_red_set(dag, reference_hash);
-        
+
         let total_blocks = dag.block_count();
         let blue_count = blue_set.len();
         let red_count = red_set.len();
@@ -226,26 +225,46 @@ impl BlueSetCache {
     pub fn prune_old_entries(&mut self, max_size: usize) {
         if self.blue_sets.len() > max_size {
             // Simple pruning: remove oldest (by insertion order approximation)
-            let to_remove: Vec<_> = self.blue_sets.keys().take(self.blue_sets.len() - max_size).cloned().collect();
+            let to_remove: Vec<_> = self
+                .blue_sets
+                .keys()
+                .take(self.blue_sets.len() - max_size)
+                .cloned()
+                .collect();
             for key in to_remove {
                 self.blue_sets.remove(&key);
             }
         }
         // Similar for others
         if self.anticone_cache.len() > max_size {
-            let to_remove: Vec<_> = self.anticone_cache.keys().take(self.anticone_cache.len() - max_size).cloned().collect();
+            let to_remove: Vec<_> = self
+                .anticone_cache
+                .keys()
+                .take(self.anticone_cache.len() - max_size)
+                .cloned()
+                .collect();
             for key in to_remove {
                 self.anticone_cache.remove(&key);
             }
         }
         if self.blue_scores.len() > max_size {
-            let to_remove: Vec<_> = self.blue_scores.keys().take(self.blue_scores.len() - max_size).cloned().collect();
+            let to_remove: Vec<_> = self
+                .blue_scores
+                .keys()
+                .take(self.blue_scores.len() - max_size)
+                .cloned()
+                .collect();
             for key in to_remove {
                 self.blue_scores.remove(&key);
             }
         }
         if self.merge_sets.len() > max_size {
-            let to_remove: Vec<_> = self.merge_sets.keys().take(self.merge_sets.len() - max_size).cloned().collect();
+            let to_remove: Vec<_> = self
+                .merge_sets
+                .keys()
+                .take(self.merge_sets.len() - max_size)
+                .cloned()
+                .collect();
             for key in to_remove {
                 self.merge_sets.remove(&key);
             }
@@ -279,7 +298,10 @@ impl BlueSetManager {
     }
 
     /// Select blue blocks for a reference with deterministic ordering
-    pub async fn select_blue_blocks(&self, reference_hash: &BlockHash) -> BlueSetResult<HashSet<BlockHash>> {
+    pub async fn select_blue_blocks(
+        &self,
+        reference_hash: &BlockHash,
+    ) -> BlueSetResult<HashSet<BlockHash>> {
         // Check cache first
         {
             let cache = self.cache.read();
@@ -318,13 +340,18 @@ impl BlueSetManager {
         // Cache result
         {
             let mut cache = self.cache.write();
-            cache.blue_sets.insert(reference_hash.clone(), blue_set.clone());
+            cache
+                .blue_sets
+                .insert(reference_hash.clone(), blue_set.clone());
             cache.prune_old_entries(self.config.cache_size);
         }
 
         // Persist if available
         if let Some(store) = &self.persistent_store {
-            match self.persist_blue_set(store, reference_hash, &blue_set).await {
+            match self
+                .persist_blue_set(store, reference_hash, &blue_set)
+                .await
+            {
                 BlueSetResult::Ok(()) => (),
                 BlueSetResult::Err(e) => return BlueSetResult::Err(e),
             };
@@ -334,7 +361,11 @@ impl BlueSetManager {
     }
 
     /// Get blue candidates sorted by priority
-    async fn get_blue_candidates(&self, dag: &BlockDAG, reference_hash: &BlockHash) -> BlueSetResult<Vec<BlockHash>> {
+    async fn get_blue_candidates(
+        &self,
+        dag: &BlockDAG,
+        reference_hash: &BlockHash,
+    ) -> BlueSetResult<Vec<BlockHash>> {
         let all_blocks = DAGTraversal::get_all_blocks(dag);
         let mut candidates = Vec::new();
 
@@ -352,7 +383,11 @@ impl BlueSetManager {
     }
 
     /// Sort candidates deterministically
-    async fn sort_candidates(&self, candidates: &mut Vec<BlockHash>, dag: &BlockDAG) -> BlueSetResult<()> {
+    async fn sort_candidates(
+        &self,
+        candidates: &mut Vec<BlockHash>,
+        dag: &BlockDAG,
+    ) -> BlueSetResult<()> {
         let mut scored: Vec<(BlockHash, BlueWork)> = Vec::new();
 
         for candidate in candidates.iter() {
@@ -364,7 +399,8 @@ impl BlueSetManager {
                 BlueSetResult::Ok(work) => work,
                 BlueSetResult::Err(e) => return BlueSetResult::Err(e),
             };
-            let timestamp = dag.get_block(candidate)
+            let timestamp = dag
+                .get_block(candidate)
                 .map(|b| b.header.timestamp)
                 .unwrap_or(0);
 
@@ -384,7 +420,12 @@ impl BlueSetManager {
     }
 
     /// Check if block is a valid blue candidate
-    async fn is_blue_candidate(&self, block_hash: &BlockHash, current_blue: &HashSet<BlockHash>, dag: &BlockDAG) -> BlueSetResult<bool> {
+    async fn is_blue_candidate(
+        &self,
+        block_hash: &BlockHash,
+        current_blue: &HashSet<BlockHash>,
+        dag: &BlockDAG,
+    ) -> BlueSetResult<bool> {
         // Check timestamp sanity
         if let Some(block) = dag.get_block(block_hash) {
             let current_time = std::time::SystemTime::now()
@@ -397,7 +438,14 @@ impl BlueSetManager {
         }
 
         // Check anticone size against current blue set
-        let anticone = match self.compute_anticone_cached(block_hash, &current_blue.iter().next().unwrap_or(block_hash), dag).await {
+        let anticone = match self
+            .compute_anticone_cached(
+                block_hash,
+                &current_blue.iter().next().unwrap_or(block_hash),
+                dag,
+            )
+            .await
+        {
             BlueSetResult::Ok(a) => a,
             BlueSetResult::Err(e) => return BlueSetResult::Err(e),
         };
@@ -421,7 +469,12 @@ impl BlueSetManager {
     }
 
     /// Compute anticone with caching
-    async fn compute_anticone_cached(&self, block_hash: &BlockHash, reference_hash: &BlockHash, dag: &BlockDAG) -> BlueSetResult<HashSet<BlockHash>> {
+    async fn compute_anticone_cached(
+        &self,
+        block_hash: &BlockHash,
+        reference_hash: &BlockHash,
+        dag: &BlockDAG,
+    ) -> BlueSetResult<HashSet<BlockHash>> {
         let key = (*block_hash, *reference_hash);
 
         // Check cache
@@ -462,7 +515,10 @@ impl BlueSetManager {
     }
 
     /// Compute blue score incrementally
-    pub async fn compute_blue_score_incremental(&self, block_hash: &BlockHash) -> BlueSetResult<u64> {
+    pub async fn compute_blue_score_incremental(
+        &self,
+        block_hash: &BlockHash,
+    ) -> BlueSetResult<u64> {
         // Check cache
         {
             let cache = self.cache.read();
@@ -506,8 +562,16 @@ impl BlueSetManager {
     }
 
     /// Compute merge set between two blocks
-    pub async fn compute_merge_set(&self, block_a: &BlockHash, block_b: &BlockHash) -> BlueSetResult<HashSet<BlockHash>> {
-        let key = if block_a < block_b { (*block_a, *block_b) } else { (*block_b, *block_a) };
+    pub async fn compute_merge_set(
+        &self,
+        block_a: &BlockHash,
+        block_b: &BlockHash,
+    ) -> BlueSetResult<HashSet<BlockHash>> {
+        let key = if block_a < block_b {
+            (*block_a, *block_b)
+        } else {
+            (*block_b, *block_a)
+        };
 
         // Check cache
         {
@@ -529,11 +593,12 @@ impl BlueSetManager {
         if merge_set.len() > self.config.max_merge_set_size {
             // Fallback: take only the most recent ancestors
             let mut sorted: Vec<BlockHash> = merge_set.into_iter().collect();
-            sorted.sort_by_key(|h| {
-                dag.get_block(h).map(|b| b.header.timestamp).unwrap_or(0)
-            });
+            sorted.sort_by_key(|h| dag.get_block(h).map(|b| b.header.timestamp).unwrap_or(0));
             sorted.reverse(); // Most recent first
-            merge_set = sorted.into_iter().take(self.config.max_merge_set_size).collect();
+            merge_set = sorted
+                .into_iter()
+                .take(self.config.max_merge_set_size)
+                .collect();
         }
 
         // Cache result
@@ -546,7 +611,10 @@ impl BlueSetManager {
     }
 
     /// Compute virtual blue set for mining tips
-    pub async fn compute_virtual_blue_set(&self, tips: &[BlockHash]) -> BlueSetResult<HashSet<BlockHash>> {
+    pub async fn compute_virtual_blue_set(
+        &self,
+        tips: &[BlockHash],
+    ) -> BlueSetResult<HashSet<BlockHash>> {
         if tips.is_empty() {
             return BlueSetResult::Ok(HashSet::new());
         }
@@ -579,7 +647,9 @@ impl BlueSetManager {
         let mut cache = self.cache.write();
 
         // Remove entries for blocks below pruning point
-        let to_remove: Vec<BlockHash> = cache.blue_sets.keys()
+        let to_remove: Vec<BlockHash> = cache
+            .blue_sets
+            .keys()
             .filter(|h| DAGTraversal::is_ancestor(&dag, h, pruning_point))
             .cloned()
             .collect();
@@ -591,13 +661,13 @@ impl BlueSetManager {
 
         // Clean anticone and merge caches
         cache.anticone_cache.retain(|(a, b), _| {
-            !DAGTraversal::is_ancestor(&dag, a, pruning_point) &&
-            !DAGTraversal::is_ancestor(&dag, b, pruning_point)
+            !DAGTraversal::is_ancestor(&dag, a, pruning_point)
+                && !DAGTraversal::is_ancestor(&dag, b, pruning_point)
         });
 
         cache.merge_sets.retain(|(a, b), _| {
-            !DAGTraversal::is_ancestor(&dag, a, pruning_point) &&
-            !DAGTraversal::is_ancestor(&dag, b, pruning_point)
+            !DAGTraversal::is_ancestor(&dag, a, pruning_point)
+                && !DAGTraversal::is_ancestor(&dag, b, pruning_point)
         });
     }
 
@@ -606,7 +676,8 @@ impl BlueSetManager {
         let dag = self.dag.read();
 
         // Check for parasite cluster
-        let parents = dag.get_block(block_hash)
+        let parents = dag
+            .get_block(block_hash)
             .map(|b| b.header.parent_hashes.clone())
             .unwrap_or_default();
 
@@ -615,7 +686,8 @@ impl BlueSetManager {
                 BlueSetResult::Ok(set) => set,
                 BlueSetResult::Err(e) => return BlueSetResult::Err(e),
             };
-            if merge_set.len() < 3 { // Arbitrary threshold
+            if merge_set.len() < 3 {
+                // Arbitrary threshold
                 return BlueSetResult::Err("Detected parasite cluster attack".to_string());
             }
         }
@@ -626,7 +698,10 @@ impl BlueSetManager {
             if tips.is_empty() {
                 0
             } else {
-                match self.compute_anticone_cached(block_hash, &tips[0], &dag).await {
+                match self
+                    .compute_anticone_cached(block_hash, &tips[0], &dag)
+                    .await
+                {
                     BlueSetResult::Ok(anticone) => anticone.len(),
                     BlueSetResult::Err(e) => return BlueSetResult::Err(e),
                 }
@@ -641,7 +716,12 @@ impl BlueSetManager {
     }
 
     /// Persist blue set to storage
-    async fn persist_blue_set(&self, store: &Arc<RwLock<rocksdb::DB>>, reference: &BlockHash, blue_set: &HashSet<BlockHash>) -> BlueSetResult<()> {
+    async fn persist_blue_set(
+        &self,
+        store: &Arc<RwLock<rocksdb::DB>>,
+        reference: &BlockHash,
+        blue_set: &HashSet<BlockHash>,
+    ) -> BlueSetResult<()> {
         let db = store.read();
         let key = format!("blue_set:{}", hex::encode(reference));
         let data = match serde_json::to_vec(blue_set) {
@@ -655,7 +735,10 @@ impl BlueSetManager {
     }
 
     /// Load blue set from storage
-    pub async fn load_blue_set(&self, reference: &BlockHash) -> BlueSetResult<Option<HashSet<BlockHash>>> {
+    pub async fn load_blue_set(
+        &self,
+        reference: &BlockHash,
+    ) -> BlueSetResult<Option<HashSet<BlockHash>>> {
         if let Some(store) = &self.persistent_store {
             let db = store.read();
             let key = format!("blue_set:{}", hex::encode(reference));
@@ -695,7 +778,16 @@ mod tests {
         }
         let amount = 100 + seed_bytes.len() as u64;
         let tx = Transaction::new(from, to, amount, 0, 21000, 1);
-        crate::Block::new(parents, 1000 + hash_seed.len() as u64, vec![tx], 42, 0, 0, [0;20], [0;32])
+        crate::Block::new(
+            parents,
+            1000 + hash_seed.len() as u64,
+            vec![tx],
+            42,
+            0,
+            0,
+            [0; 20],
+            [0; 32],
+        )
     }
 
     #[test]

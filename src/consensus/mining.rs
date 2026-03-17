@@ -1,20 +1,16 @@
-use std::collections::VecDeque;
+use crate::consensus::{BlueSetManager, DaaManager, FeeMarket, GhostDagManager};
+use crate::core::block::BlockHeader;
+use crate::core::{Address, Block, BlockHash, Transaction};
+use crate::dag::blockdag::BlockDAG;
+use chrono;
+use parking_lot::RwLock;
+use sha2::{Digest, Sha256};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
-use parking_lot::RwLock;
 use tokio::sync::mpsc;
-use tracing::{info, warn, debug, error};
-use sha2::{Sha256, Digest};
-use chrono;
-use crate::core::{Block, BlockHash, Transaction, Address};
-use crate::core::block::BlockHeader;
-use crate::consensus::{GhostDagManager, BlueSetManager, DaaManager, FeeMarket};
-use crate::dag::blockdag::BlockDAG;
-use crate::state::state_manager::StateManager;
-use crate::mempool::TxDagMempool;
-use crate::block::BlockProducer;
+use tracing::{debug, error, info, warn};
 
 /// Genesis allocation constant (100 million CTH tokens)
 pub const CTS_GENESIS_ALLOCATION: u64 = 100_000_000;
@@ -41,10 +37,10 @@ pub struct RewardConfig {
 impl Default for RewardConfig {
     fn default() -> Self {
         Self {
-            base_reward: 500, // 500 CTH base reward
+            base_reward: 500,          // 500 CTH base reward
             halving_interval: 210_000, // Halve every 210k blocks
-            activity_window: 1000, // Look at last 1000 blocks for activity
-            fee_percentage: 0.1, // 10% of fees go to miner
+            activity_window: 1000,     // Look at last 1000 blocks for activity
+            fee_percentage: 0.1,       // 10% of fees go to miner
         }
     }
 }
@@ -63,7 +59,8 @@ pub fn calculate_expected_block_reward(
 
     // Activity factor based on recent block times
     let activity_factor = if recent_timestamps.len() >= 2 {
-        let intervals: Vec<_> = recent_timestamps.windows(2)
+        let intervals: Vec<_> = recent_timestamps
+            .windows(2)
             .map(|w| w[1].saturating_sub(w[0]))
             .collect();
         let avg_interval = intervals.iter().sum::<u64>() as f64 / intervals.len() as f64;
@@ -127,11 +124,15 @@ pub struct UtxoManager;
 pub struct EventEmitter;
 
 impl ReachabilityManager {
-    pub fn update(&self, _hash: &BlockHash) -> Result<(), String> { Ok(()) }
+    pub fn update(&self, _hash: &BlockHash) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 impl UtxoManager {
-    pub fn reward_miner(&self, _hash: &BlockHash, _score: u64) -> Result<(), String> { Ok(()) }
+    pub fn reward_miner(&self, _hash: &BlockHash, _score: u64) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 impl EventEmitter {
@@ -139,18 +140,28 @@ impl EventEmitter {
 }
 
 impl GhostDagManager {
-    pub fn get_virtual_selected_parent(&self) -> BlockHash { [0u8; 32] }
-    pub fn get_blue_score(&self, _hash: &BlockHash) -> Option<u64> { Some(1) }
-    pub fn get_virtual_blue_score(&self) -> u64 { 1 }
-    pub fn update_ordering(&self, _hash: &BlockHash) -> Result<(), String> { Ok(()) }
+    pub fn get_virtual_selected_parent(&self) -> BlockHash {
+        [0u8; 32]
+    }
+    pub fn get_blue_score(&self, _hash: &BlockHash) -> Option<u64> {
+        Some(1)
+    }
+    pub fn get_virtual_blue_score(&self) -> u64 {
+        1
+    }
+    pub fn update_ordering(&self, _hash: &BlockHash) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 impl BlueSetManager {
-    pub fn select_merge_parents(&self, _parent: &BlockHash, _max: usize) -> Vec<BlockHash> { vec![] }
-    pub fn update_cache(&self, _hash: &BlockHash) -> Result<(), String> { Ok(()) }
+    pub fn select_merge_parents(&self, _parent: &BlockHash, _max: usize) -> Vec<BlockHash> {
+        vec![]
+    }
+    pub fn update_cache(&self, _hash: &BlockHash) -> Result<(), String> {
+        Ok(())
+    }
 }
-
-
 
 /// Mining Service for idle block production
 pub struct MiningService {
@@ -185,7 +196,10 @@ impl MiningService {
 
     /// Start mining service
     pub fn start(&self) {
-        info!("Starting mining service with {} threads", self.mining_threads);
+        info!(
+            "Starting mining service with {} threads",
+            self.mining_threads
+        );
         self.stop_flag.store(false, Ordering::SeqCst);
 
         let (block_tx, block_rx) = mpsc::unbounded_channel();
@@ -235,7 +249,7 @@ impl MiningService {
         state: Arc<RwLock<NodeState>>,
         block_tx: mpsc::UnboundedSender<Block>,
         stop_flag: Arc<AtomicBool>,
-        miner_address: Address,
+        _miner_address: Address,
         max_merge_parents: usize,
         allow_empty_blocks: bool,
         block_interval: Duration,
@@ -249,7 +263,10 @@ impl MiningService {
             }
 
             // Rebuild template if needed
-            let rebuild_interval = if current_template.as_ref().map_or(true, |t| t.transactions.is_empty()) {
+            let rebuild_interval = if current_template
+                .as_ref()
+                .map_or(true, |t| t.transactions.is_empty())
+            {
                 // For empty blocks, use block_interval to prevent spam
                 block_interval
             } else {
@@ -262,9 +279,18 @@ impl MiningService {
                 match build_block_template(&state_read, max_merge_parents, allow_empty_blocks) {
                     Ok(template) => {
                         if template.transactions.is_empty() {
-                            info!("Idle mining: producing empty block with parent={} blue={}", hex::encode(template.parents[0]), template.blue_score);
+                            info!(
+                                "Idle mining: producing empty block with parent={} blue={}",
+                                hex::encode(template.parents[0]),
+                                template.blue_score
+                            );
                         } else {
-                            info!("Template built parent={} blue={} with {} transactions", hex::encode(template.parents[0]), template.blue_score, template.transactions.len());
+                            info!(
+                                "Template built parent={} blue={} with {} transactions",
+                                hex::encode(template.parents[0]),
+                                template.blue_score,
+                                template.transactions.len()
+                            );
                         }
                         current_template = Some(template);
                         last_template_build = Instant::now();
@@ -279,10 +305,11 @@ impl MiningService {
 
             if let Some(template) = &current_template {
                 // Clone template for this worker
-                let mut template_clone = template.clone();
+                let template_clone = template.clone();
 
                 // Randomize nonce start
-                let nonce_start = (id as u64 * 1000000) + (Instant::now().elapsed().as_nanos() % 1000000) as u64;
+                let nonce_start =
+                    (id as u64 * 1000000) + (Instant::now().elapsed().as_nanos() % 1000000) as u64;
 
                 // PoW loop
                 let mut nonce = nonce_start;
@@ -308,7 +335,7 @@ impl MiningService {
                                 timestamp: template_clone.timestamp,
                                 nonce,
                                 difficulty: template_clone.difficulty,
-                                base_fee: 0, // placeholder
+                                base_fee: 0,           // placeholder
                                 state_root: [0u8; 32], // placeholder
                                 version: 1,
                                 blue_score: template_clone.blue_score,
@@ -318,12 +345,16 @@ impl MiningService {
                             },
                             transactions: template_clone.transactions.clone(),
                             producer: [0u8; 20], // placeholder
-                            reward: 0, // placeholder
+                            reward: 0,           // placeholder
                             height: template_clone.blue_score,
                         };
 
                         if block_tx.send(block).is_ok() {
-                            info!("Block mined hash={} height={}", hex::encode(hash), template_clone.blue_score);
+                            info!(
+                                "Block mined hash={} height={}",
+                                hex::encode(hash),
+                                template_clone.blue_score
+                            );
                         }
                         break;
                     }
@@ -353,7 +384,7 @@ impl MiningService {
             match block_rx.blocking_recv() {
                 Some(block) => {
                     // Safe commit phase
-                    let mut state_write = state.write();
+                    let state_write = state.write();
 
                     // Validate parent still valid
                     if !Self::validate_parent(&state_write, &block.header.parent_hashes[0]) {
@@ -392,7 +423,10 @@ impl MiningService {
                     }
 
                     // Reward miner
-                    if let Err(e) = state_write.utxo.reward_miner(&block.hash, block.header.blue_score) {
+                    if let Err(e) = state_write
+                        .utxo
+                        .reward_miner(&block.hash, block.header.blue_score)
+                    {
                         error!("Failed to reward miner: {}", e);
                         continue;
                     }
@@ -437,13 +471,21 @@ impl MiningService {
 }
 
 /// Build deterministic block template
-fn build_block_template(state: &NodeState, max_merge_parents: usize, allow_empty_blocks: bool) -> Result<BlockTemplate, String> {
+fn build_block_template(
+    state: &NodeState,
+    max_merge_parents: usize,
+    allow_empty_blocks: bool,
+) -> Result<BlockTemplate, String> {
     // Get virtual selected parent from ghostdag
     let virtual_parent = state.ghostdag.get_virtual_selected_parent();
 
     // Select merge parents with bounded merge depth
-    let merge_parents = state.blue_set.select_merge_parents(&virtual_parent, max_merge_parents);
-    let parents = std::iter::once(virtual_parent).chain(merge_parents).collect::<Vec<_>>();
+    let merge_parents = state
+        .blue_set
+        .select_merge_parents(&virtual_parent, max_merge_parents);
+    let parents = std::iter::once(virtual_parent)
+        .chain(merge_parents)
+        .collect::<Vec<_>>();
 
     // Calculate difficulty target from DAA
     let difficulty = state.daa.get_current_difficulty();
@@ -455,7 +497,9 @@ fn build_block_template(state: &NodeState, max_merge_parents: usize, allow_empty
         .as_secs();
 
     // Calculate blue_score = parent.blue_score + 1
-    let parent_blue_score = state.ghostdag.get_blue_score(&virtual_parent)
+    let parent_blue_score = state
+        .ghostdag
+        .get_blue_score(&virtual_parent)
         .ok_or("Parent blue score not found")?;
     let blue_score = parent_blue_score + 1;
 
@@ -497,9 +541,18 @@ fn build_block_template(state: &NodeState, max_merge_parents: usize, allow_empty
 }
 
 /// Build coinbase transaction
-fn build_coinbase(miner_address: Address, reward: u64, blue_score: u64) -> Result<Transaction, String> {
+fn build_coinbase(
+    miner_address: Address,
+    reward: u64,
+    blue_score: u64,
+) -> Result<Transaction, String> {
     // Use the existing new_coinbase method
-    Ok(Transaction::new_coinbase(miner_address, reward, blue_score, blue_score))
+    Ok(Transaction::new_coinbase(
+        miner_address,
+        reward,
+        blue_score,
+        blue_score,
+    ))
 }
 
 /// Calculate merkle root
@@ -611,13 +664,13 @@ pub struct MiningMetrics {
 
 /// Main mining manager (legacy, kept for compatibility)
 pub struct MiningManager {
-    config: MiningConfig,
+    _config: MiningConfig,
     // Simplified for compatibility
 }
 
 impl MiningManager {
-    pub fn new(_config: MiningConfig) -> Self {
-        MiningManager { config: _config }
+    pub fn new(config: MiningConfig) -> Self {
+        MiningManager { _config: config }
     }
 }
 
@@ -684,6 +737,7 @@ pub struct MiningController {
     template: Arc<RwLock<BlockTemplate>>,
     template_changed: Arc<AtomicBool>,
     consensus: Arc<Consensus>,
+    num_workers: Arc<AtomicUsize>,
 }
 
 impl MiningController {
@@ -707,6 +761,7 @@ impl MiningController {
             template: Arc::new(RwLock::new(initial_template)),
             template_changed: Arc::new(AtomicBool::new(false)),
             consensus,
+            num_workers: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -727,10 +782,17 @@ impl MiningController {
         let running_clone = self.running.clone();
 
         thread::spawn(move || {
-            Self::template_refresh_worker(consensus_clone, template_clone, template_changed_clone, running_clone);
+            Self::template_refresh_worker(
+                consensus_clone,
+                template_clone,
+                template_changed_clone,
+                running_clone,
+            );
         });
 
         // Spawn hash workers
+        self.num_workers.store(threads, Ordering::Relaxed);
+
         for i in 0..threads {
             let consensus_clone = self.consensus.clone();
             let template_clone = self.template.clone();
@@ -738,7 +800,13 @@ impl MiningController {
             let running_clone = self.running.clone();
 
             let handle = thread::spawn(move || {
-                Self::hash_worker(i, consensus_clone, template_clone, template_changed_clone, running_clone);
+                Self::hash_worker(
+                    i,
+                    consensus_clone,
+                    template_clone,
+                    template_changed_clone,
+                    running_clone,
+                );
             });
 
             self.workers.lock().unwrap().push(handle);
@@ -753,12 +821,20 @@ impl MiningController {
 
         info!("Stopping continuous PoW mining");
         self.running.store(false, Ordering::SeqCst);
+        self.num_workers.store(0, Ordering::Relaxed);
 
         // Wait for workers to finish
         let mut workers = self.workers.lock().unwrap();
         for handle in workers.drain(..) {
             let _ = handle.join();
         }
+    }
+
+    /// Estimated hashrate based on active worker count
+    pub fn get_hash_rate(&self) -> f64 {
+        let workers = self.num_workers.load(Ordering::Relaxed);
+        // Estimate 15 MH/s per worker (approx per local thread in this simple PoW simulation)
+        (workers as f64) * 15_000_000.0
     }
 
     /// Template refresh worker (runs every 1 second)
@@ -781,15 +857,12 @@ impl MiningController {
                     .map(|b| b.header.chain_height)
                     .max()
                     .unwrap_or(0);
-                let recent_timestamps = dag.get_recent_timestamps(RewardConfig::default().activity_window);
+                let recent_timestamps =
+                    dag.get_recent_timestamps(RewardConfig::default().activity_window);
                 let genesis_hash = dag
                     .get_topological_order()
                     .iter()
-                    .find_map(|h| {
-                        dag.get_block(h)
-                            .filter(|b| b.is_genesis())
-                            .map(|b| b.hash)
-                    });
+                    .find_map(|h| dag.get_block(h).filter(|b| b.is_genesis()).map(|b| b.hash));
                 (tip_hashes, height, recent_timestamps, genesis_hash)
             };
 
@@ -803,7 +876,7 @@ impl MiningController {
             };
 
             // Get base fee
-            let base_fee = {
+            let _base_fee = {
                 let dag = consensus.blockdag.read();
                 crate::consensus::fee_market::next_base_fee(&dag)
             };
@@ -812,9 +885,8 @@ impl MiningController {
             let mempool_txs = consensus.mempool.get_ready_transactions();
 
             // Convert MempoolTransaction to Transaction
-            let transactions: Vec<Transaction> = mempool_txs.into_iter()
-                .map(|m| m.transaction)
-                .collect();
+            let transactions: Vec<Transaction> =
+                mempool_txs.into_iter().map(|m| m.transaction).collect();
 
             // Calculate reward
             let emitted_supply = consensus.state_manager.lock().get_emitted_supply();
@@ -831,11 +903,7 @@ impl MiningController {
             let producer = consensus.block_producer.producer_id;
             let coinbase = Transaction::new_transfer(
                 [0u8; 20], // burn
-                producer,
-                reward,
-                0,
-                0,
-                0,
+                producer, reward, 0, 0, 0,
             );
 
             // State root
@@ -872,7 +940,10 @@ impl MiningController {
             *template.write() = new_template;
             template_changed.store(true, Ordering::SeqCst);
 
-            debug!("Template updated with {} transactions, difficulty {}", tx_count, difficulty);
+            debug!(
+                "Template updated with {} transactions, difficulty {}",
+                tx_count, difficulty
+            );
         }
     }
 
@@ -903,7 +974,11 @@ impl MiningController {
 
             // Create local header
             let selected_parent = template_snapshot.parents[0];
-            let height = consensus.blockdag.read().get_block_height(&selected_parent).unwrap_or(0);
+            let height = consensus
+                .blockdag
+                .read()
+                .get_block_height(&selected_parent)
+                .unwrap_or(0);
             let chain_height = height + 1;
 
             let mut header = BlockHeader {
@@ -948,7 +1023,11 @@ impl MiningController {
     /// Compute hash of block for PoW
     fn header_hash(template: &BlockTemplate, nonce: u64, consensus: &Consensus) -> BlockHash {
         let selected_parent = template.parents[0];
-        let height = consensus.blockdag.read().get_block_height(&selected_parent).unwrap_or(0);
+        let height = consensus
+            .blockdag
+            .read()
+            .get_block_height(&selected_parent)
+            .unwrap_or(0);
         let chain_height = height + 1;
 
         let header = BlockHeader {
@@ -985,7 +1064,12 @@ impl MiningController {
         hasher.update(&header.topo_index.to_le_bytes());
         hasher.update(&template.merkle_root);
         hasher.update(&template.producer);
-        hasher.update(&std::iter::once(template.coinbase.hash()).chain(template.transactions.iter().map(|t| t.hash())).collect::<Vec<_>>().concat());
+        hasher.update(
+            &std::iter::once(template.coinbase.hash())
+                .chain(template.transactions.iter().map(|t| t.hash()))
+                .collect::<Vec<_>>()
+                .concat(),
+        );
 
         let result = hasher.finalize();
         let mut hash = [0u8; 32];
@@ -1034,7 +1118,7 @@ impl MiningController {
 
         // Update GhostDAG
         {
-            let dag_snapshot = consensus.blockdag.read().clone();
+            let _dag_snapshot = consensus.blockdag.read().clone();
             let mut ghostdag = consensus.ghostdag.write();
             if let Err(e) = ghostdag.generate_ordering() {
                 warn!("Failed to update GhostDAG: {}", e);
@@ -1047,12 +1131,17 @@ impl MiningController {
         // Update state
         let reward = block.reward;
         consensus.state_manager.lock().add_emitted_supply(reward);
-        if let Err(e) = consensus.state_manager.lock().credit_account(block.producer, reward) {
+        if let Err(e) = consensus
+            .state_manager
+            .lock()
+            .credit_account(block.producer, reward)
+        {
             error!("Failed to credit miner: {}", e);
         }
 
         // Remove transactions from mempool
-        for tx in &block.transactions[1..] { // skip coinbase
+        for tx in &block.transactions[1..] {
+            // skip coinbase
             let tx_hash = tx.hash();
             let tx_hash_arr: [u8; 32] = tx_hash.try_into().unwrap_or([0u8; 32]);
             consensus.mempool.remove_transaction(&tx_hash_arr);

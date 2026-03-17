@@ -1,6 +1,6 @@
 use crate::client::Client;
 use crate::errors::SdkError;
-use cytah_core::{Address, BlockHash, Transaction as CoreTransaction};
+use siput_core::{Address, Transaction as CoreTransaction};
 use serde::{Deserialize, Serialize};
 
 /// Lightweight mobile client optimized for mobile devices
@@ -34,10 +34,11 @@ impl MobileClient {
         let balance = self.client.get_balance(*address).await?;
 
         // Cache result (simple time-based expiration could be added)
-        let value = serde_json::to_value(&balance).map_err(|e| SdkError::SerializationError(e.to_string()))?;
+        let value = serde_json::to_value(&balance)
+            .map_err(|e| SdkError::SerializationError(e.to_string()))?;
         self.cache.lock().unwrap().insert(cache_key, value);
 
-        Ok(balance.balance.to_string())
+        Ok(balance)
     }
 
     /// Send transaction (optimized for mobile)
@@ -47,10 +48,25 @@ impl MobileClient {
     }
 
     /// Get transaction status (lightweight)
-    pub async fn get_transaction_status(&self, tx_hash: &str) -> Result<TransactionStatus, SdkError> {
-        // In a real implementation, this would check transaction status
-        // For now, return a mock status
-        Ok(TransactionStatus::Confirmed)
+    pub async fn get_transaction_status(
+        &self,
+        tx_hash: &str,
+    ) -> Result<TransactionStatus, SdkError> {
+        let hash_bytes =
+            hex::decode(tx_hash).map_err(|e| SdkError::SerializationError(e.to_string()))?;
+        if hash_bytes.len() != 32 {
+            return Err(SdkError::RpcError("Invalid tx hash length".into()));
+        }
+        let mut hash = [0u8; 32];
+        hash.copy_from_slice(&hash_bytes);
+
+        let status = self.client.get_transaction_status(hash).await?;
+        match status.as_str() {
+            "pending" => Ok(TransactionStatus::Pending),
+            "confirmed" => Ok(TransactionStatus::Confirmed),
+            "failed" => Ok(TransactionStatus::Failed),
+            _ => Ok(TransactionStatus::Pending),
+        }
     }
 
     /// Get basic node info (optimized response)
@@ -110,7 +126,10 @@ mod tests {
         // Add to cache manually for testing
         {
             let mut cache = client.cache.lock().unwrap();
-            cache.insert("test".to_string(), serde_json::Value::String("value".to_string()));
+            cache.insert(
+                "test".to_string(),
+                serde_json::Value::String("value".to_string()),
+            );
         }
 
         assert_eq!(client.cache_size(), 1);

@@ -1,15 +1,12 @@
+use crate::core::{Address, Block, BlockHash, Transaction};
 use serde::{Deserialize, Serialize};
-use crate::core::{Block, Transaction, Address, BlockHash};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Event types that can be subscribed to in the Cytah-Speed ecosystem
+/// Event types that can be subscribed to in the Siput ecosystem
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum EventType {
     /// New block added to the blockchain
-    NewBlock {
-        block: Block,
-        block_height: u64,
-    },
+    NewBlock { block: Block, block_height: u64 },
     /// New transaction added to the mempool or confirmed
     NewTransaction {
         transaction: Transaction,
@@ -24,19 +21,14 @@ pub enum EventType {
         transaction_hash: String,
     },
     /// New peer connected to the network
-    PeerConnected {
-        peer_id: String,
-        address: String,
-    },
+    PeerConnected { peer_id: String, address: String },
     /// Peer disconnected from the network
     PeerDisconnected {
         peer_id: String,
         reason: Option<String>,
     },
     /// Node status changed
-    NodeStatusChanged {
-        status: NodeStatus,
-    },
+    NodeStatusChanged { status: NodeStatus },
 }
 
 /// Transaction status for events
@@ -98,12 +90,28 @@ impl Event {
 
     /// Create a new block event
     pub fn new_block(block: Block, block_height: u64, source_node: String) -> Self {
-        Self::new(EventType::NewBlock { block, block_height }, source_node)
+        Self::new(
+            EventType::NewBlock {
+                block,
+                block_height,
+            },
+            source_node,
+        )
     }
 
     /// Create a new transaction event
-    pub fn new_transaction(transaction: Transaction, status: TransactionStatus, source_node: String) -> Self {
-        Self::new(EventType::NewTransaction { transaction, status }, source_node)
+    pub fn new_transaction(
+        transaction: Transaction,
+        status: TransactionStatus,
+        source_node: String,
+    ) -> Self {
+        Self::new(
+            EventType::NewTransaction {
+                transaction,
+                status,
+            },
+            source_node,
+        )
     }
 
     /// Create a contract event

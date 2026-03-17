@@ -1,17 +1,28 @@
-pub mod dag_traversal;
 pub mod blue_set;
+pub mod daa;
+pub mod dag_traversal;
+pub mod error;
+pub mod fee_market;
 pub mod ghostdag;
 pub mod mining;
-pub mod daa;
-pub mod fee_market;
-pub mod error;
 
+pub use blue_set::{
+    BlueSet, BlueSetCache, BlueSetConfig, BlueSetManager, BlueSetResult, BlueSetStats,
+};
 pub use dag_traversal::DAGTraversal;
-pub use blue_set::{BlueSet, BlueSetStats, BlueSetManager, BlueSetConfig, BlueSetCache, BlueSetResult};
-pub use ghostdag::{GHOSTDAGEngine, GHOSTDAGStats, GhostDagManager, GhostDagConfig, GhostDagResult, BlueWork};
 pub use error::ConsensusError;
+pub use ghostdag::{
+    BlueWork, GHOSTDAGEngine, GHOSTDAGStats, GhostDagConfig, GhostDagManager, GhostDagResult,
+};
 
 // expose reward + PoW helpers
-pub use mining::{MiningManager, MiningConfig, MiningTemplate, MiningWorker, MiningState, MiningMetrics, MiningController, Consensus, BlockTemplate, calculate_expected_block_reward, RewardConfig, calculate_reward, meets_difficulty, CTS_GENESIS_ALLOCATION, CTS_MINING_SUPPLY, CTS_MAX_SUPPLY, select_mining_parents};
-pub use daa::{calculate_next_difficulty, next_difficulty, DaaManager, DaaConfig, DaaWindow, DifficultyState};
-pub use fee_market::{FeeMarket, FeeConfig, MempoolEntry, FeeEstimator, next_base_fee};
+pub use daa::{
+    calculate_next_difficulty, next_difficulty, DaaConfig, DaaManager, DaaWindow, DifficultyState,
+};
+pub use fee_market::{next_base_fee, FeeConfig, FeeEstimator, FeeMarket, MempoolEntry};
+pub use mining::{
+    calculate_expected_block_reward, meets_difficulty, select_mining_parents,
+    BlockTemplate, Consensus, MiningConfig, MiningController, MiningManager, MiningMetrics,
+    MiningState, MiningTemplate, MiningWorker, RewardConfig, CTS_GENESIS_ALLOCATION,
+    CTS_MAX_SUPPLY, CTS_MINING_SUPPLY,
+};
