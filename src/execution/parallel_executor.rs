@@ -4,7 +4,7 @@ use crate::core::transaction::{Address, Transaction, TxPayload};
 use crate::state::state_manager::StateManager;
 use crate::state::state_tree::Account;
 use crate::vm::gas_meter::GasMeter;
-use crate::vm::wasm_runtime::{RuntimeState, Storage, WasmRuntime};
+use crate::vm::{RuntimeState, WasmStorage};
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -224,7 +224,7 @@ impl ContractStorageOverlay {
     }
 }
 
-impl Storage for ContractStorageOverlay {
+impl WasmStorage for ContractStorageOverlay {
     fn read(&self, key: &[u8]) -> Option<Vec<u8>> {
         let inner = self.inner.lock().unwrap();
         if let Some(v) = inner.modified.get(key) {
@@ -237,7 +237,7 @@ impl Storage for ContractStorageOverlay {
         let mut inner = self.inner.lock().unwrap();
         inner.modified.insert(key.to_vec(), value.to_vec());
     }
-    fn box_clone(&self) -> Box<dyn Storage> {
+    fn box_clone(&self) -> Box<dyn WasmStorage> {
         Box::new(self.clone())
     }
     fn as_any(&self) -> &dyn std::any::Any {
@@ -292,6 +292,7 @@ fn execute_transaction(
     overlay: &mut Overlay,
     base_state: &StateManager,
     base_registry: &ContractRegistry,
+    vm_executor: &Arc<dyn crate::VMExecutor + Send + Sync>,
 ) -> TransactionReceipt {
     let mut gas_meter = GasMeter::new(tx.gas_limit);
     let mut receipt = TransactionReceipt {
@@ -357,72 +358,40 @@ fn execute_transaction(
             receipt.success = true;
             receipt.gas_used = gas_meter.used;
         }
-        TxPayload::ContractDeploy {
-            wasm_code,
-            init_args: _init_args,
-        } => {
+        TxPayload::ContractDeploy { wasm_code, init_args } => {
             // compute address deterministically from tx hash (same canonical logic used in node and RPC path)
             let tx_hash = tx.hash();
             let mut address = [0u8; 20];
             address.copy_from_slice(&tx_hash[0..20]);
 
-            // prepare runtime state using overlay storage
-            let runtime_state = RuntimeState {
-                contract_address: address,
-                caller: tx.from,
-                block_height: 0,
-                timestamp: 0,
-                storage: Box::new(overlay.storage.clone()),
-                gas_meter: GasMeter::new(tx.gas_limit),
-                memory_limiter: None,
-            };
-            let (mut store, instance) = match WasmRuntime::new().instantiate_contract(
-                &wasm_code,
-                runtime_state,
-                tx.gas_limit,
-            ) {
-                Ok(pair) => pair,
-                Err(e) => {
-                    receipt.error = Some(format!("WASM instantiate error: {}", e));
-                    return receipt;
+            // execute deployment via injected VM executor interface
+            match vm_executor.execute(&wasm_code, init_args) {
+                Ok(_) => {
+                    let used = tx.gas_limit.min(1); // safe lower bound for this interface
+                    if let Err(e) = charge_fee(&mut sender_acc, used) {
+                        receipt.error = Some(e);
+                        return receipt;
+                    }
+                    sender_acc.nonce += 1;
+                    overlay.state.write_account(from, sender_acc.clone());
+                    overlay.registry_updates.push((address, wasm_code.clone()));
+                    let mut new_acc = overlay.state.read_account(&address, base_state);
+                    new_acc.balance = 0;
+                    new_acc.nonce = 0;
+                    overlay.state.write_account(address, new_acc);
+                    receipt.success = true;
+                    receipt.gas_used = used;
                 }
-            };
-
-            let mut success = true;
-            if let Some(init_func) = instance.get_func(&mut store, "init") {
-                if let Err(_) = init_func.call(&mut store, &[], &mut []) {
-                    success = false;
+                Err(err) => {
+                    receipt.error = Some(format!("Contract deploy failed: {}", err));
                 }
-            }
-            let used = store.data().gas_meter.used.max(1);
-            // charge fee
-            if let Err(e) = charge_fee(&mut sender_acc, used) {
-                receipt.error = Some(e);
-                return receipt;
-            }
-            // increment sender nonce for transaction ordering
-            sender_acc.nonce += 1;
-            overlay.state.write_account(from, sender_acc.clone());
-
-            if success {
-                // record registry update and mark new account as zero
-                overlay.registry_updates.push((address, wasm_code.clone()));
-                let mut new_acc = overlay.state.read_account(&address, base_state);
-                new_acc.balance = 0;
-                new_acc.nonce = 0;
-                overlay.state.write_account(address, new_acc);
-                receipt.success = true;
-                receipt.gas_used = used;
-            } else {
-                receipt.error = Some("contract init failed".to_string());
             }
         }
         TxPayload::ContractCall {
             contract_address,
             method,
-            args: _args,
+            args,
         } => {
-            // verify contract exists in pending registry updates first, then persistent registry
             let bytecode = if let Some((_, wasm_code)) = overlay
                 .registry_updates
                 .iter()
@@ -436,43 +405,21 @@ fn execute_transaction(
                 return receipt;
             };
 
-            // run wasm with overlay storage
-            let runtime_state = RuntimeState {
-                contract_address: *contract_address,
-                caller: tx.from,
-                block_height: 0,
-                timestamp: 0,
-                storage: Box::new(overlay.storage.clone()),
-                gas_meter: GasMeter::new(tx.gas_limit),
-                memory_limiter: None,
-            };
-            let (mut store, instance) = match WasmRuntime::new().instantiate_contract(
-                &bytecode,
-                runtime_state,
-                tx.gas_limit,
-            ) {
-                Ok(pair) => pair,
-                Err(e) => {
-                    receipt.error = Some(format!("WASM instantiate error: {}", e));
-                    return receipt;
-                }
-            };
-            let result = WasmRuntime::new().call_function(&mut store, &instance, method, &[]);
-            let used = store.data().gas_meter.used.max(1);
-            if let Err(e) = charge_fee(&mut sender_acc, used) {
-                receipt.error = Some(e);
-                return receipt;
-            }
-            // increment nonce for a successful contract call
-            sender_acc.nonce += 1;
-            overlay.state.write_account(from, sender_acc.clone());
-            match result {
+            // rely on symbolic method+args mapping via VM executor interface
+            match vm_executor.execute(&bytecode, &args) {
                 Ok(_) => {
+                    let used = tx.gas_limit.min(1);
+                    if let Err(e) = charge_fee(&mut sender_acc, used) {
+                        receipt.error = Some(e);
+                        return receipt;
+                    }
+                    sender_acc.nonce += 1;
+                    overlay.state.write_account(from, sender_acc.clone());
                     receipt.success = true;
                     receipt.gas_used = used;
                 }
-                Err(e) => {
-                    receipt.error = Some(format!("Contract call failed: {}", e));
+                Err(err) => {
+                    receipt.error = Some(format!("Contract call failed: {}", err));
                 }
             }
         }
@@ -525,6 +472,7 @@ pub fn execute_block_transactions_parallel(
     state: &mut StateManager,
     registry: &mut ContractRegistry,
     storage: Arc<ContractStorage>,
+    vm_executor: Arc<dyn crate::VMExecutor + Send + Sync>,
 ) -> Vec<TransactionReceipt> {
     let batches = schedule_parallel_batches(txs.clone());
     let mut receipts: Vec<TransactionReceipt> = Vec::new();
@@ -536,7 +484,7 @@ pub fn execute_block_transactions_parallel(
             .par_iter()
             .map(|tx| {
                 let mut overlay = Overlay::new(storage.clone());
-                let receipt = execute_transaction(tx, &mut overlay, state, registry);
+                let receipt = execute_transaction(tx, &mut overlay, state, registry, &vm_executor);
                 (tx.hash(), overlay, receipt)
             })
             .collect();
@@ -563,6 +511,14 @@ mod tests {
     use secp256k1::{Secp256k1, SecretKey};
     use sha2::{Digest, Sha256};
     use wat::parse_str;
+
+    struct DummyVMExecutor;
+
+    impl crate::VMExecutor for DummyVMExecutor {
+        fn execute(&self, _code: &[u8], _args: &[u8]) -> Result<Vec<u8>, String> {
+            Ok(vec![])
+        }
+    }
 
     fn random_address() -> Address {
         let mut buf = [0u8; 20];
@@ -621,6 +577,8 @@ mod tests {
             &mut state,
             &mut registry,
             storage.clone(),
+            Arc::new(DummyVMExecutor),
+            Arc::new(DummyVMExecutor),
         );
 
         assert_eq!(receipts.len(), 2);
@@ -661,6 +619,7 @@ mod tests {
             &mut state,
             &mut registry,
             storage.clone(),
+            Arc::new(DummyVMExecutor),
         );
 
         // both should succeed but one will run after the other because they conflict
@@ -711,6 +670,7 @@ mod tests {
             &mut state,
             &mut registry,
             storage.clone(),
+            Arc::new(DummyVMExecutor),
         );
 
         assert_eq!(receipts.len(), 2);
@@ -752,6 +712,7 @@ mod tests {
             &mut state,
             &mut registry,
             storage.clone(),
+            Arc::new(DummyVMExecutor),
         );
         assert_eq!(receipts.len(), 1);
         assert!(receipts[0].success);

@@ -189,6 +189,19 @@ pub struct BlueSetConfig {
     pub cache_size: usize,
 }
 
+impl Default for BlueSetConfig {
+    fn default() -> Self {
+        Self {
+            k: 2,
+            max_merge_set_size: 100,
+            blue_window_limit: 1000,
+            conflict_rate_threshold: 0.1,
+            timestamp_sanity_window: 600,
+            cache_size: 10000,
+        }
+    }
+}
+
 /// Result of BlueSet operations
 #[derive(Clone, Debug)]
 pub enum BlueSetResult<T> {

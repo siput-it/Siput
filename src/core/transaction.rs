@@ -287,7 +287,7 @@ mod tests {
         if let TxPayload::Transfer { amount, .. } = tx.payload {
             assert_eq!(amount, 100);
         } else {
-            panic!("Expected transfer payload");
+            panic!("Expected transfer payload, got {:?}", tx.payload);
         }
         assert_eq!(tx.nonce, 1);
     }

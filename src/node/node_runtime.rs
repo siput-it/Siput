@@ -6,8 +6,8 @@ use std::sync::{
 use tokio::time::{interval, Duration};
 
 use crate::block::BlockProducer;
-use crate::consensus::ghostdag::GHOSTDAGEngine;
 use crate::consensus::mining::Consensus;
+use crate::consensus::{FeeMarket, FeeConfig, DaaManager, DaaConfig, BlueSetManager, BlueSetConfig, GhostDagManager, GhostDagConfig};
 use crate::consensus::mining::MiningController;
 use crate::contracts::ContractRegistry;
 use crate::core::{BlockHash, Transaction};
@@ -15,9 +15,11 @@ use crate::dag::blockdag::BlockDAG;
 use crate::execution::transaction_executor::TransactionExecutor;
 use crate::finality::FinalityEngine;
 use crate::mempool::TxDagMempool;
-use crate::network::{DiscoveryManager, StateSyncManager};
+use crate::network::DiscoveryManager;
 use crate::state::state_manager::StateManager;
 use crate::storage::{BlockStore, ChainStorage};
+
+use crate::node::services::{ExecutionService, ConsensusService, NetworkService, ServiceManager};
 
 /// Snapshot of DAG state that can be safely used across async boundaries.
 ///
@@ -34,52 +36,21 @@ pub struct DagSnapshot {
 
 /// Node runtime yang menjalankan blockchain node
 ///
-/// Komponen:
-/// - BlockDAG: struktur DAG dari blok
-/// - GHOSTDAG: consensus engine
-/// - StateManager: state execution
-/// - TxDagMempool: transaksi mempool
-/// - BlockProducer: menghasilkan blok baru
-/// - FinalityEngine: menghitung finality
-/// - ContractRegistry: persistent contract storage
-/// - DiscoveryManager: peer discovery orchestration
-/// - StateSyncManager: fast state synchronization
+/// Sekarang hanya sebagai orchestrator yang menggunakan ServiceManager
 #[derive(Clone)]
 pub struct NodeRuntime {
-    /// BlockDAG
-    pub blockdag: Arc<RwLock<BlockDAG>>,
-    /// GHOSTDAG consensus engine (wrapped for mutability)
-    pub ghostdag: Arc<RwLock<GHOSTDAGEngine>>,
-    /// State manager
-    pub state_manager: Arc<parking_lot::Mutex<StateManager>>,
-    /// Transaction mempool
-    pub mempool: Arc<TxDagMempool>,
-    /// Block producer
-    pub block_producer: Arc<BlockProducer>,
-    /// Finality engine
-    pub finality_engine: Arc<FinalityEngine>,
-    /// Execution engine
-    pub executor: Arc<parking_lot::Mutex<TransactionExecutor>>,
-    /// Optional pruning helper (rolling window)
-    pub pruner: Option<Arc<parking_lot::Mutex<crate::storage::pruning::RollingWindowPruner>>>,
-    /// Contract registry for persistent smart contract storage
-    pub contract_registry: Arc<parking_lot::Mutex<ContractRegistry>>,
-    /// Discovery manager for network peer orchestration
-    pub discovery_manager: Arc<DiscoveryManager>,
-    /// State sync manager for fast catchup
-    pub state_sync_manager: Option<Arc<parking_lot::Mutex<StateSyncManager>>>,
+    /// Service manager
+    service_manager: Arc<ServiceManager>,
+    /// BlockDAG (still needed for some operations)
+    blockdag: Arc<RwLock<BlockDAG>>,
     /// Node ID
     pub node_id: [u8; 20],
     /// Block production interval (ms)
     pub block_interval: u64,
-    /// Whether mining is enabled (producing blocks)
+    /// Whether mining is enabled
     pub mining_enabled: Arc<AtomicBool>,
-    /// Whether empty blocks are allowed when mempool is empty
+    /// Whether empty blocks are allowed
     pub allow_empty_blocks: bool,
-    /// Mining controller for continuous PoW mining
-    pub mining_controller: Option<Arc<MiningController>>,
-    /// Persistent chain storage (blocks, state, tips, metadata)
-    pub chain_storage: Arc<crate::storage::ChainStorage>,
 }
 
 impl NodeRuntime {
@@ -121,26 +92,29 @@ impl NodeRuntime {
         );
 
         let blockdag = Arc::new(RwLock::new(BlockDAG::new()));
-        // create state manager first so we can hand a reference to the mempool
         let state_manager = Arc::new(parking_lot::Mutex::new(StateManager::new()));
         let mempool = Arc::new(TxDagMempool::new(
             mempool_size,
             state_manager.clone(),
             crate::mempool::tx_dag_mempool::DEFAULT_MIN_GAS_PRICE,
         ));
-        let ghostdag = Arc::new(RwLock::new(GHOSTDAGEngine::new(2)));
 
-        // Derive per-node DB paths to avoid test collisions when running in parallel
+        // Derive per-node DB paths
         let executor_db_path = format!("{}-executor", db_path);
         let registry_db_path = format!("{}-registry", db_path);
         let pruner_db_path = format!("{}-pruner", db_path);
 
-        let executor = Arc::new(parking_lot::Mutex::new(
-            TransactionExecutor::new_with_db_path(&executor_db_path),
-        ));
-        let finality_engine = Arc::new(FinalityEngine::new(confirmation_depth));
-        // pruning is optional; we always create a pruner but wrap in Arc+Mutex for
-        // interior mutability since `execute_block` borrows &self.
+        let default_vm = crate::vm::contract_executor::ContractExecutor::new(
+            StateManager::new(),
+            &format!("{}-registry", &executor_db_path),
+            &format!("{}-storage", &executor_db_path),
+        )
+        .expect("Failed to initialize contract executor");
+
+        let executor = Arc::new(parking_lot::Mutex::new(TransactionExecutor::new_with_vm(
+            Arc::new(default_vm),
+            &executor_db_path,
+        )));
         let pruner = Some(Arc::new(parking_lot::Mutex::new(
             crate::storage::pruning::RollingWindowPruner::new(
                 &pruner_db_path,
@@ -150,6 +124,27 @@ impl NodeRuntime {
                 1000,
             )
             .unwrap(),
+        )));
+
+        let contract_registry = Arc::new(parking_lot::Mutex::new(
+            ContractRegistry::new(&registry_db_path)
+                .map_err(|e| format!("Failed to initialize contract registry: {}", e))?,
+        ));
+
+        // Create execution service
+        let execution_service = ExecutionService::new(
+            state_manager.clone(),
+            executor,
+            pruner,
+            contract_registry,
+            chain_storage.clone(),
+        );
+
+        // Create consensus components
+        let finality_engine = Arc::new(FinalityEngine::new(confirmation_depth));
+        let ghostdag = Arc::new(RwLock::new(GhostDagManager::new(
+            GhostDagConfig::default(),
+            blockdag.clone(),
         )));
 
         let block_producer = Arc::new(BlockProducer::new(
@@ -162,49 +157,76 @@ impl NodeRuntime {
             crate::consensus::daa::DaaConfig::default(),
         ));
 
-        // Initialize contract registry with persistent RocksDB backend
-        let contract_registry = Arc::new(parking_lot::Mutex::new(
-            ContractRegistry::new(&registry_db_path)
-                .map_err(|e| format!("Failed to initialize contract registry: {}", e))?,
-        ));
+        // Initialize indexers
+        let block_indexer = Arc::new(crate::indexer::BlockIndexer::new(&format!("{}-block-index", db_path))
+            .map_err(|e| format!("Failed to initialize block indexer: {:?}", e))?);
+        let tx_indexer = Arc::new(crate::indexer::TransactionIndexer::new(&format!("{}-tx-index", db_path))
+            .map_err(|e| format!("Failed to initialize transaction indexer: {:?}", e))?);
+        let address_indexer = Arc::new(crate::indexer::AddressIndexer::new(&format!("{}-address-index", db_path))
+            .map_err(|e| format!("Failed to initialize address indexer: {:?}", e))?);
 
-        // Initialize discovery manager for network peer orchestration
-        let discovery_manager = Arc::new(DiscoveryManager::new(libp2p::PeerId::random()));
-
-        // Note: StateSyncManager requires mpsc channel from P2P node
-        // It will be initialized in P2PNode and can be accessed via RPC state
-        let state_sync_manager = None;
-
-        // Create consensus wrapper for mining
+        // Create consensus wrapper
         let consensus = Arc::new(Consensus {
             blockdag: blockdag.clone(),
             ghostdag: ghostdag.clone(),
             state_manager: state_manager.clone(),
             mempool: mempool.clone(),
             block_producer: block_producer.clone(),
+            fee_market: Arc::new(parking_lot::Mutex::new(FeeMarket::new(
+                FeeConfig::default(),
+                blockdag.clone(),
+                mempool.clone(),
+            ))),
+            daa: Arc::new(parking_lot::Mutex::new(DaaManager::new(
+                DaaConfig::default(),
+                blockdag.clone(),
+                ghostdag.clone(),
+                Arc::new(BlueSetManager::new(BlueSetConfig::default(), blockdag.clone())),
+            ))),
+            block_indexer: block_indexer.clone(),
+            tx_indexer: tx_indexer.clone(),
+            address_indexer: address_indexer.clone(),
         });
 
-        // Create mining controller
-        let mining_controller = Some(Arc::new(MiningController::new(consensus)));
+        let mining_controller = Some(Arc::new(MiningController::new(consensus.clone())));
 
-        Ok(Self {
-            blockdag,
+        let consensus_service = ConsensusService::new(
             ghostdag,
-            state_manager,
-            mempool,
-            block_producer,
             finality_engine,
-            executor,
-            pruner,
-            contract_registry,
+            mining_controller,
+            consensus,
+        );
+
+        // Create network service
+        let discovery_manager = Arc::new(DiscoveryManager::new(libp2p::PeerId::random()));
+        let state_sync_manager = None;
+
+        let network_service = NetworkService::new(
             discovery_manager,
             state_sync_manager,
+        );
+
+        // Create service manager
+        let service_manager = Arc::new(ServiceManager::new(
+            execution_service,
+            consensus_service,
+            network_service,
+            blockdag.clone(),
+            mempool,
+            block_producer,
+            block_indexer,
+            tx_indexer,
+            address_indexer,
+            chain_storage,
+        ));
+
+        Ok(Self {
+            service_manager,
+            blockdag,
             node_id,
             block_interval,
             mining_enabled: Arc::new(AtomicBool::new(true)),
             allow_empty_blocks: true,
-            mining_controller,
-            chain_storage,
         })
     }
 
@@ -212,38 +234,38 @@ impl NodeRuntime {
     pub async fn initialize(&self) -> Result<(), String> {
         tracing::info!("Initializing node...");
 
-        // Load persisted DAG index (tips & parents) from storage if available.
+        // Load persisted DAG index from storage
         self.blockdag.write().load_from_store();
 
-        // If no blocks exist yet, create genesis block (this will also persist it via BlockStore).
-        // Otherwise, load existing state from persistent storage.
+        // Initialize genesis if needed
         if self.blockdag.read().is_empty() {
             self.blockdag.write().create_genesis_if_empty();
 
-            // Initialize on-chain tokenomics state and persist it
-            {
-                let mut state = self.state_manager.lock();
-                state.initialize_tokenomics();
-                let _ = self.chain_storage.persist_state(&state);
-            }
+            // Initialize tokenomics
+            self.service_manager.execution_service.initialize_tokenomics();
 
-            // Persist tips and height metadata
+            // Persist initial state
+            self.service_manager.execution_service.persist_state(
+                &self.service_manager.execution_service.state_manager.lock().clone()
+            );
+
+            // Persist tips and height
             let tips = self.blockdag.read().get_tips();
-            let _ = self.chain_storage.persist_tips(&tips);
-            let _ = self.chain_storage.put_meta("height", &0u64.to_le_bytes());
+            let _ = self.service_manager.chain_storage.persist_tips(&tips);
+            let _ = self.service_manager.chain_storage.put_meta("height", &0u64.to_le_bytes());
         } else {
-            // Load persisted state if available, otherwise fall back to defaults
-            if let Some(persisted_state) = self.chain_storage.load_state() {
-                *self.state_manager.lock() = persisted_state;
+            // Load persisted state
+            if let Some(persisted_state) = self.service_manager.execution_service.load_persisted_state() {
+                *self.service_manager.execution_service.state_manager.lock() = persisted_state;
             } else {
-                let mut state = self.state_manager.lock();
-                state.initialize_tokenomics();
-                let _ = self.chain_storage.persist_state(&state);
+                self.service_manager.execution_service.initialize_tokenomics();
+                self.service_manager.execution_service.persist_state(
+                    &self.service_manager.execution_service.state_manager.lock().clone()
+                );
             }
         }
 
         tracing::info!("✓ Genesis block created and tokenomics initialized");
-
         tracing::info!("Node initialization complete");
         Ok(())
     }
@@ -252,48 +274,16 @@ impl NodeRuntime {
     pub async fn run(&self) -> Result<(), String> {
         self.initialize().await?;
 
-        // Ensure DAG has a tip (genesis) and bootstrap first block if needed
+        // Ensure genesis tip
         self.ensure_genesis_tip_sync()?;
         self.bootstrap_first_block_sync()?;
 
-        // Watchdog ensures mining progress when DAG is stuck at height 0 or no tips.
-        let watchdog_self = self.clone();
-        let watchdog_interval = Duration::from_millis(self.block_interval * 2);
-        tokio::spawn(async move {
-            let mut last_no_tip = None::<std::time::Instant>;
-            loop {
-                let snapshot = watchdog_self.get_dag_snapshot();
-
-                if snapshot.tip_count == 0 || snapshot.height == 0 {
-                    if last_no_tip.is_none() {
-                        last_no_tip = Some(std::time::Instant::now());
-                    }
-                    if last_no_tip.unwrap().elapsed() > Duration::from_secs(10) {
-                        tracing::error!("Mining watchdog triggered: no tips or height 0 for >10s");
-                        if let Err(e) = watchdog_self.ensure_genesis_tip_sync() {
-                            tracing::error!("Watchdog failed to ensure genesis tip: {}", e);
-                        }
-                        if let Err(e) = watchdog_self.bootstrap_first_block_sync() {
-                            tracing::error!("Watchdog failed to bootstrap first block: {}", e);
-                        }
-                        last_no_tip = Some(std::time::Instant::now());
-                    }
-                } else {
-                    last_no_tip = None;
-                }
-
-                tokio::time::sleep(watchdog_interval).await;
-            }
-        });
-
-        // Start continuous mining if enabled
-        if let Some(mining_controller) = &self.mining_controller {
-            if self.mining_enabled.load(Ordering::Relaxed) {
-                mining_controller.start(4); // Start with 4 mining threads
-            }
+        // Start mining if enabled
+        if self.mining_enabled.load(Ordering::Relaxed) {
+            self.service_manager.start_mining().await?;
         }
 
-        let mut finality_timer = interval(Duration::from_millis(1000)); // Check finality every 1s
+        let mut finality_timer = interval(Duration::from_millis(1000));
 
         tracing::info!(
             "Node runtime started. Node ID: {}",
@@ -303,7 +293,7 @@ impl NodeRuntime {
         loop {
             tokio::select! {
                 _ = finality_timer.tick() => {
-                    self.check_finality().ok();
+                    self.service_manager.check_finality().ok();
                 }
             }
         }
@@ -348,36 +338,25 @@ impl NodeRuntime {
     }
 
     /// Ensure the genesis block is activated as a tip (for mining bootstrap)
-    ///
-    /// This version is synchronous and does not hold any locks across awaits.
     fn ensure_genesis_tip_sync(&self) -> Result<(), String> {
         let mut dag = self.blockdag.write();
         if dag.get_tips().is_empty() {
             tracing::warn!("No DAG tips detected; activating genesis tip");
             dag.create_genesis_if_empty();
-            // Rebuild the internal tip index in case it was not populated.
             dag.rebuild_index();
 
-            // Sync consensus components (GhostDAG) with the current DAG state.
+            // Sync consensus components
             let dag_snapshot = dag.clone();
             drop(dag);
-            {
-                let mut ghostdag = self.ghostdag.write();
-                ghostdag.attach_dag(dag_snapshot.clone());
-                if let Err(e) = ghostdag.generate_ordering() {
-                    tracing::warn!(
-                        "Failed to generate GHOSTDAG ordering during genesis tip activation: {}",
-                        e
-                    );
-                }
+            self.service_manager.consensus_service.attach_dag(dag_snapshot);
+            if let Err(e) = self.service_manager.consensus_service.generate_ordering() {
+                tracing::warn!("Failed to generate ordering during genesis activation: {}", e);
             }
         }
         Ok(())
     }
 
     /// Produce a bootstrap block if the DAG height is still at 0.
-    ///
-    /// This version is synchronous and does not hold any locks across awaits.
     fn bootstrap_first_block_sync(&self) -> Result<(), String> {
         let height = {
             let dag = self.blockdag.read();
@@ -394,19 +373,12 @@ impl NodeRuntime {
 
         tracing::warn!("Bootstrapping first block on empty DAG");
 
-        // Use minimum difficulty for initial blocks
-        let difficulty = 0; // Use 0 for bootstrap to skip PoW
+        let difficulty = 0; // Use 0 for bootstrap
         let dag_snapshot = self.get_dag_snapshot();
+        let base_fee = crate::consensus::next_base_fee(&self.blockdag.read());
+        let state_root = self.service_manager.get_state_root();
 
-        let base_fee = {
-            let dag = self.blockdag.read();
-            crate::consensus::next_base_fee(&dag)
-        };
-
-        let state_root = self.state_manager.lock().get_state_root();
-
-        // Use specialist block creation that avoids taking a DAG lock while mining.
-        let block = self.block_producer.create_block_with_snapshot(
+        let block = self.service_manager.block_producer.create_block_with_snapshot(
             difficulty,
             base_fee,
             state_root,
@@ -416,26 +388,17 @@ impl NodeRuntime {
             dag_snapshot.genesis_hash,
         )?;
 
-        // Insert into DAG and update consensus state
+        // Insert into DAG
         {
             let mut dag = self.blockdag.write();
             dag.insert_block(block.clone())?;
         }
 
-        // Update GhostDAG
+        // Update consensus
         let dag_snapshot2 = self.blockdag.read().clone();
-        {
-            let mut ghostdag = self.ghostdag.write();
-            ghostdag.attach_dag(dag_snapshot2.clone());
-            if let Err(e) = ghostdag.generate_ordering() {
-                tracing::warn!(
-                    "Failed to generate GHOSTDAG ordering after bootstrap: {}",
-                    e
-                );
-            }
-        }
+        self.service_manager.consensus_service.attach_dag(dag_snapshot2);
 
-        // Execute and apply block state
+        // Execute block
         self.execute_block(&block)?;
 
         Ok(())
@@ -563,293 +526,102 @@ impl NodeRuntime {
 
     /// Execute block dan apply state changes
     fn execute_block(&self, block: &crate::core::Block) -> Result<(), String> {
-        // Validate block reward against the economic model before applying state.
-        {
-            let emitted = self.state_manager.lock().get_emitted_supply();
-            let dag = self.blockdag.read();
-            let chain_height = dag
-                .get_tip_blocks()
-                .iter()
-                .map(|b| b.header.chain_height)
-                .max()
-                .unwrap_or(0);
-            let timestamps = dag.get_recent_timestamps(
-                crate::consensus::mining::RewardConfig::default().activity_window,
-            );
-            let chain_progress = chain_height as f64;
-
-            // Skip reward validation for bootstrap blocks
-            if chain_height > 1 {
-                let expected_reward = crate::consensus::mining::calculate_expected_block_reward(
-                    emitted,
-                    chain_progress,
-                    &timestamps,
-                    block.transactions.len(),
-                    &crate::consensus::mining::RewardConfig::default(),
-                );
-
-                if expected_reward != block.reward {
-                    return Err(format!(
-                        "Invalid block reward: expected {} but block has {}",
-                        expected_reward, block.reward
-                    ));
-                }
-            }
-        }
-
-        let mut exec = self.executor.lock();
-        // Ensure executor has the latest up-to-date state before running the block
-        exec.contract_executor.state_manager = self.state_manager.lock().clone();
-        let result = exec.execute_block(block);
-
-        if result.success {
-            // persist changes back to the node state manager
-            *self.state_manager.lock() = exec.contract_executor.state_manager.clone();
-
-            // apply transactions from block (state changes are already applied during
-            // execution but call this hook for compatibility).
-            let mut state = self.state_manager.lock();
-            state.apply_block(&block.transactions)?;
-
-            // credit miner reward and collected fees
-            let mut total_miner_credit: u64 = 0;
-            // reward is fractional; floor for simplicity.
-            total_miner_credit = total_miner_credit.saturating_add(block.reward);
-            total_miner_credit = total_miner_credit.saturating_add(result.total_fees);
-            state.credit_account(block.producer, total_miner_credit)?;
-
-            // Track emitted supply: base reward + fees (fees become part of mining supply)
-            state.add_emitted_supply(block.reward.saturating_add(result.total_fees));
-
-            // perform pruning if configured (state manager helper wraps logic)
-            if let Some(pruner) = &self.pruner {
-                let mut p = pruner.lock();
-                let height = self.blockdag.read().block_count() as u64;
-                state.snapshot_and_prune(height, &mut p);
-            }
-
-            // Persist state and chain metadata after successful block execution
-            let _ = self.chain_storage.persist_state(&state);
-
-            let tips = self.blockdag.read().get_tips();
-            let _ = self.chain_storage.persist_tips(&tips);
-
-            let height = self
-                .blockdag
-                .read()
-                .get_tip_blocks()
-                .iter()
-                .map(|b| b.header.chain_height)
-                .max()
-                .unwrap_or(0);
-            let _ = self.chain_storage.put_meta("height", &height.to_le_bytes());
-
-            tracing::debug!(
-                "Block executed: {} txs, miner credit {}",
-                result.executed_transactions,
-                total_miner_credit
-            );
-        }
-
-        Ok(())
+        self.service_manager.execute_block(block)
     }
 
     /// Check finality based on the current DAG state
     fn check_finality(&self) -> Result<(), String> {
-        // If we have no blocks yet, nothing to finalize
-        if self.blockdag.read().get_all_blocks().is_empty() {
-            return Ok(());
-        }
-
-        // Update ghostdag engine with latest DAG state snapshot
-        let dag_snapshot = self.blockdag.read().clone();
-        {
-            let mut ghostdag = self.ghostdag.write();
-            ghostdag.attach_dag(dag_snapshot.clone());
-        }
-
-        // Generate ordering and run finality calculation
-        if let Ok(_ordering) = self.ghostdag.write().generate_ordering() {
-            self.finality_engine.compute_finality(&dag_snapshot)?;
-        }
-
-        Ok(())
+        self.service_manager.check_finality()
     }
 
     /// Add transaction ke mempool
     pub async fn add_transaction(&self, tx: Transaction) -> Result<(), String> {
-        // Validasi
-        (*self.mempool).validate_transaction(&tx)?;
-
-        // Add ke mempool
-        (*self.mempool).add_transaction(tx.clone(), vec![], None)?;
-
-        Ok(())
+        self.service_manager.add_transaction(tx).await
     }
 
     /// Get current state root
     pub fn get_state_root(&self) -> [u8; 32] {
-        self.state_manager.lock().get_state_root()
+        self.service_manager.get_state_root()
     }
 
     /// Get current tips
     pub fn get_tips(&self) -> Vec<BlockHash> {
-        self.blockdag.read().get_tips().to_vec()
+        self.service_manager.get_tips()
     }
 
     /// Get finality status
     pub fn get_finality_height(&self) -> Option<u64> {
-        self.finality_engine.get_finalization_height()
+        self.service_manager.get_finality_height()
     }
 
     /// Get mempool size
     pub fn get_mempool_size(&self) -> usize {
-        (*self.mempool).size()
+        self.service_manager.get_mempool_size()
     }
 
     /// Get connected peers
     pub fn get_connected_peers(&self) -> Vec<String> {
-        // If active P2P node exists, prefer it
-        if let Some(peer_ids) = self.get_connected_peers_from_p2p() {
-            return peer_ids;
-        }
-
-        // Fallback to discovery manager known peers
-        self.discovery_manager.get_connected_peer_ids()
+        self.service_manager.get_connected_peers()
     }
 
-    /// Get peer count (P2P connections)
+    /// Get peer count
     pub fn get_peer_count(&self) -> usize {
-        self.get_connected_peers().len()
+        self.service_manager.get_peer_count()
     }
 
-    /// Get current height from blockchain storage (tip height)
+    /// Get current height
     pub fn get_current_height(&self) -> u64 {
-        self.blockdag
-            .read()
-            .get_tip_blocks()
-            .iter()
-            .map(|b| b.header.chain_height)
-            .max()
-            .unwrap_or(0)
+        self.service_manager.get_current_height()
     }
 
-    /// Get connected peer count alias for external callers
+    /// Get connection count
     pub fn get_connection_count(&self) -> usize {
-        self.get_peer_count()
+        self.service_manager.get_connection_count()
     }
 
-    /// Get current mining hash rate in hashes per second (approximate)
+    /// Get hash rate
     pub fn get_hash_rate(&self) -> f64 {
-        if let Some(mining_controller) = &self.mining_controller {
-            mining_controller.get_hash_rate()
-        } else {
-            0.0
-        }
+        self.service_manager.get_hash_rate()
     }
 
-    /// If P2P component is active, return peer list
-    fn get_connected_peers_from_p2p(&self) -> Option<Vec<String>> {
-        None
-    }
-
-    /// Get detailed peer information
-    pub async fn get_detailed_peers(&self) -> Result<Vec<PeerInfo>, String> {
-        // In this simplified runtime, return empty list
-        // Full implementation would query P2P network
-        Ok(Vec::new())
-    }
-
-    /// Get account balance from current state
+    /// Get balance
     pub fn get_balance(&self, address: &crate::core::transaction::Address) -> u64 {
-        self.state_manager.lock().get_balance(*address)
+        self.service_manager.get_balance(address)
     }
 
-    /// Get account nonce from current state
+    /// Get nonce
     pub fn get_nonce(&self, address: &crate::core::transaction::Address) -> u64 {
-        self.state_manager
-            .lock()
-            .get_account(address)
-            .map(|acc| acc.nonce)
-            .unwrap_or(0)
+        self.service_manager.get_nonce(address)
     }
 
-    /// Start mining process
+    /// Start mining
     pub async fn start_mining(&self) -> Result<(), String> {
-        tracing::info!("Starting mining process...");
-        self.mining_enabled.store(true, Ordering::Relaxed);
-
-        // Start the mining controller if available
-        if let Some(mining_controller) = &self.mining_controller {
-            mining_controller.start(4);
-        }
-
-        Ok(())
+        self.service_manager.start_mining().await
     }
 
-    /// Stop mining process
+    /// Stop mining
     pub async fn stop_mining(&self) -> Result<(), String> {
-        tracing::info!("Stopping mining process...");
-        self.mining_enabled.store(false, Ordering::Relaxed);
-
-        // Stop the mining controller if available
-        if let Some(mining_controller) = &self.mining_controller {
-            mining_controller.stop();
-        }
-
-        Ok(())
+        self.service_manager.stop_mining().await
     }
 
-    /// Get system metrics
+    /// Get metrics
     pub async fn get_metrics(&self) -> Result<SystemMetrics, String> {
-        // Calculate basic metrics
-        let mempool_size = self.get_mempool_size();
-        let block_count = self.blockdag.read().get_all_blocks().len();
-        let finality_height = self.get_finality_height().unwrap_or(0);
-
-        Ok(SystemMetrics {
-            tps: 0.0,                // Would need transaction rate tracking
-            network_latency_ms: 0.0, // Would need network monitoring
-            memory_mb: 0,            // Would need system monitoring
-            storage_mb: 0,           // Would need storage monitoring
-            mempool_size,
-            block_count,
-            finality_height,
-        })
+        self.service_manager.get_metrics().await
     }
 
-    /// Prune storage to specified window
-    pub async fn prune_storage(&self, window: usize) -> Result<usize, String> {
-        if let Some(pruner) = &self.pruner {
-            // For manual pruning, we'll simulate pruning by calling maybe_prune
-            // with a high current height to trigger pruning
-            let pruner_guard = pruner.lock();
-            let mut state = self.state_manager.lock();
-            let _ = pruner_guard.maybe_prune(200_000 + window as u64, &mut state);
-            Ok(window) // Return window size as indication of pruning
-        } else {
-            Err("Pruning not configured".to_string())
-        }
-    }
-
-    /// Validate transaction by hash
+    /// Validate transaction
     pub async fn validate_transaction(&self, tx_hash: &[u8; 32]) -> Result<bool, String> {
-        // Check if transaction exists in mempool or blocks
-        if (*self.mempool).get_transaction(tx_hash).is_some() {
-            return Ok(true);
-        }
+        self.service_manager.validate_transaction(tx_hash).await
+    }
 
-        // Check in block history (simplified check)
-        let blocks = self.blockdag.read().get_all_blocks();
-        for block in blocks {
-            for tx in &block.transactions {
-                if &tx.hash() == tx_hash {
-                    return Ok(true);
-                }
-            }
-        }
+    /// Get detailed peers
+    pub async fn get_detailed_peers(&self) -> Result<Vec<PeerInfo>, String> {
+        self.service_manager.get_detailed_peers().await
+    }
 
-        Ok(false)
+    /// Prune storage
+    pub async fn prune_storage(&self, window: usize) -> Result<usize, String> {
+        self.service_manager.prune_storage(window).await
     }
 }
 

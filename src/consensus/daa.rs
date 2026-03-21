@@ -79,7 +79,7 @@ pub struct DaaWindow {
 pub struct DaaManager {
     config: DaaConfig,
     dag: Arc<RwLock<BlockDAG>>,
-    _ghostdag: Arc<GhostDagManager>,
+    _ghostdag: Arc<RwLock<GhostDagManager>>,
     blue_set: Arc<BlueSetManager>,
     state: Arc<RwLock<DifficultyState>>,
     window: Arc<RwLock<DaaWindow>>,
@@ -91,7 +91,7 @@ impl DaaManager {
     pub fn new(
         config: DaaConfig,
         dag: Arc<RwLock<BlockDAG>>,
-        ghostdag: Arc<GhostDagManager>,
+        ghostdag: Arc<RwLock<GhostDagManager>>,
         blue_set: Arc<BlueSetManager>,
     ) -> Self {
         let initial_state = DifficultyState {
@@ -126,12 +126,12 @@ impl DaaManager {
     }
 
     /// Calculate next difficulty for a new block
-    pub async fn calculate_next_difficulty(&self, new_block_timestamp: u64) -> Result<u32, String> {
+    pub async fn calculate_next_difficulty(&self, new_block_timestamp: u64, blue_score: u64) -> Result<u32, String> {
         // Validate timestamp
         self.validate_timestamp(new_block_timestamp)?;
 
         // Update window with new block
-        self.update_window(new_block_timestamp)?;
+        self.update_window(new_block_timestamp, blue_score)?;
 
         // Collect DAA window
         let window_data = self.collect_daa_window().await?;
@@ -199,7 +199,7 @@ impl DaaManager {
     }
 
     /// Update DAA window with new block
-    pub fn update_window(&self, timestamp: u64) -> Result<(), String> {
+    pub fn update_window(&self, timestamp: u64, blue_score: u64) -> Result<(), String> {
         // First update timestamps
         {
             let mut window = self.window.write();
@@ -208,9 +208,6 @@ impl DaaManager {
                 window.timestamps.pop_front();
             }
         }
-
-        // Update blue scores (simplified - in practice would get from blue_set)
-        let blue_score = 1; // Placeholder
 
         // Update blue scores
         {
@@ -413,16 +410,19 @@ impl DaaManager {
     }
 
     pub fn get_current_daa_score(&self) -> u64 {
-        // Placeholder - return current timestamp as score
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs()
+        let window = self.window.read();
+        window.blue_scores.back().copied().unwrap_or(0)
     }
 
-    pub fn calculate_block_reward(&self, _blue_score: u64) -> u64 {
-        // Placeholder - fixed reward
-        500
+    pub fn calculate_block_reward(&self, blue_score: u64) -> u64 {
+        let halving_interval = 210_000; // blocks
+        let initial_reward = 500; // CTH
+        let halvings = blue_score / halving_interval;
+        if halvings >= 64 {
+            0 // minimum reward
+        } else {
+            initial_reward >> halvings // divide by 2^halvings
+        }
     }
 
     /// Prune old window data for memory management

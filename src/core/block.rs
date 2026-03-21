@@ -7,6 +7,21 @@ use std::fmt;
 pub type BlockHash = [u8; 32];
 pub type TransactionId = String;
 
+/// Interface abstraction for consensus to avoid hard core dependency details
+pub trait ConsensusBlock {
+    fn hash(&self) -> BlockHash;
+    fn parent_hashes(&self) -> &[BlockHash];
+    fn blue_score(&self) -> u64;
+    fn chain_height(&self) -> u64;
+    fn apply_consensus_metadata(
+        &mut self,
+        selected_parent: Option<BlockHash>,
+        blue_score: u64,
+        chain_height: u64,
+        topo_index: u64,
+    );
+}
+
 /// Header portion of a block which is used for hashing and PoW
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct BlockHeader {
@@ -217,6 +232,33 @@ impl Block {
     }
 }
 
+impl ConsensusBlock for Block {
+    fn hash(&self) -> BlockHash {
+        self.hash
+    }
+
+    fn parent_hashes(&self) -> &[BlockHash] {
+        &self.header.parent_hashes
+    }
+
+    fn blue_score(&self) -> u64 {
+        self.header.blue_score
+    }
+
+    fn chain_height(&self) -> u64 {
+        self.height
+    }
+
+    fn apply_consensus_metadata(&mut self,
+        selected_parent: Option<BlockHash>,
+        blue_score: u64,
+        chain_height: u64,
+        topo_index: u64,
+    ) {
+        Block::set_consensus_metadata(self, selected_parent, blue_score, chain_height, topo_index);
+    }
+}
+
 impl fmt::Display for Block {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -252,7 +294,7 @@ mod tests {
         if let crate::core::transaction::TxPayload::Transfer { amount, .. } = tx.payload {
             assert_eq!(amount, 100);
         } else {
-            panic!("Expected transfer payload");
+            panic!("Expected transfer payload, got {:?}", tx.payload);
         }
         assert_eq!(tx.nonce, 1);
     }

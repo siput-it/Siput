@@ -158,7 +158,7 @@ mod tests {
             assert_eq!(t, to);
             assert_eq!(amount, 100);
         } else {
-            panic!("expected transfer payload");
+            panic!("expected transfer payload, got {:?}", tx.payload);
         }
     }
 

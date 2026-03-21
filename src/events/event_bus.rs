@@ -148,10 +148,9 @@ mod tests {
         bus.publish(event.clone()).await;
 
         // Receive the event
-        if let Ok(received_event) = receiver.recv().await {
-            assert_eq!(received_event.id, event.id);
-        } else {
-            panic!("Failed to receive event");
+        match receiver.recv().await {
+            Ok(received_event) => assert_eq!(received_event.id, event.id),
+            Err(e) => panic!("Failed to receive event: {}", e),
         }
     }
 

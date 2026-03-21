@@ -1,7 +1,10 @@
 use crate::state::state_manager::StateManager;
-use crate::vm::contract_executor::ContractExecutor;
 use crate::Block;
+use crate::execution::parallel_executor::execute_block_transactions_parallel;
+use crate::contracts::contract_registry::ContractRegistry;
+use crate::contracts::contract_storage::ContractStorage;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 pub type Hash = [u8; 32];
 
@@ -13,51 +16,54 @@ pub struct ExecutionResult {
     pub total_fees: u64,
 }
 
-#[derive(Debug)]
 pub struct TransactionExecutor {
-    pub contract_executor: ContractExecutor,
+    pub vm_executor: Arc<dyn crate::VMExecutor + Send + Sync>,
+    pub state_manager: StateManager,
+    pub registry: ContractRegistry,
+    pub storage: Arc<ContractStorage>,
 }
 
 impl TransactionExecutor {
-    pub fn new() -> Self {
-        Self::new_with_db_path("./data/contracts.db")
-    }
-
-    pub fn new_with_db_path(db_path: &str) -> Self {
-        let state_mgr = StateManager::new();
-        // Use separate RocksDB paths for registry and storage to avoid lock conflicts
+    pub fn new_with_vm(vm_executor: Arc<dyn crate::VMExecutor + Send + Sync>, db_path: &str) -> Self {
+        let state_manager = StateManager::new();
         let registry_db_path = format!("{}-registry", db_path);
         let storage_db_path = format!("{}-storage", db_path);
+        let registry = ContractRegistry::new(&registry_db_path)
+            .expect("Failed to initialize contract registry");
+        let storage = Arc::new(ContractStorage::new(&storage_db_path));
+
         Self {
-            contract_executor: ContractExecutor::new(
-                state_mgr,
-                &registry_db_path,
-                &storage_db_path,
-            )
-            .expect("Failed to initialize contract executor"),
+            vm_executor,
+            state_manager,
+            registry,
+            storage,
         }
+    }
+
+    pub fn new_default() -> Self {
+        panic!("VM executor must be injected via new_with_vm to avoid tight vm coupling");
     }
 
     pub fn execute_block(&mut self, block: &Block) -> ExecutionResult {
-        let mut executed = 0;
-        let mut success = true;
-        let mut total_fees: u64 = 0;
+        // Use parallel execution with dependency-injected VM executor
+        let receipts = execute_block_transactions_parallel(
+            block.transactions.clone(),
+            &mut self.state_manager,
+            &mut self.registry,
+            self.storage.clone(),
+            self.vm_executor.clone(),
+        );
 
-        for tx in &block.transactions {
-            match self.contract_executor.execute_transaction(tx) {
-                Ok(used) => {
-                    executed += 1;
-                    total_fees = total_fees.saturating_add(used.saturating_mul(tx.gas_price));
-                }
-                Err(_e) => {
-                    success = false;
-                    break; // Stop on first failure
-                }
-            }
-        }
+        let executed = receipts.len();
+        let success = receipts.iter().all(|r| r.success);
+        let total_fees = receipts.iter()
+            .enumerate()
+            .filter(|(_, r)| r.success)
+            .map(|(i, r)| r.gas_used.saturating_mul(block.transactions[i].gas_price))
+            .sum();
 
         ExecutionResult {
-            new_state_root: self.contract_executor.state_manager.get_state_root(),
+            new_state_root: self.state_manager.get_state_root(),
             executed_transactions: executed,
             success,
             total_fees,
@@ -72,7 +78,7 @@ impl TransactionExecutor {
     }
 
     pub fn get_current_state_root(&self) -> Hash {
-        self.contract_executor.state_manager.get_state_root()
+        self.state_manager.get_state_root()
     }
 }
 
@@ -116,11 +122,9 @@ mod tests {
         let from: Address = pubkey_hash[12..32].try_into().unwrap();
         let to: Address = [2; 20];
 
-        let mut executor =
-            TransactionExecutor::new_with_db_path("./data/test_contracts_execute.db");
+        let mut executor = TransactionExecutor::new_with_vm(Arc::new(DummyVMExecutor), "./data/test_contracts_execute.db");
         // give enough balance to cover transfer + gas fees
         executor
-            .contract_executor
             .state_manager
             .state_tree
             .update_account(from, crate::state::state_tree::Account::new(100_000, 0));
@@ -144,10 +148,8 @@ mod tests {
         let from: Address = [1; 20];
         let to: Address = [2; 20];
 
-        let mut executor =
-            TransactionExecutor::new_with_db_path("./data/test_contracts_invalid.db");
+        let mut executor = TransactionExecutor::new_with_vm(Arc::new(DummyVMExecutor), "./data/test_contracts_invalid.db");
         executor
-            .contract_executor
             .state_manager
             .state_tree
             .update_account(from, crate::state::state_tree::Account::new(50, 0));
@@ -172,11 +174,9 @@ mod tests {
         let from: Address = pubkey_hash[12..32].try_into().unwrap();
         let to: Address = [2; 20];
 
-        let mut executor =
-            TransactionExecutor::new_with_db_path("./data/test_contracts_multiple.db");
+        let mut executor = TransactionExecutor::new_with_vm(Arc::new(DummyVMExecutor), "./data/test_contracts_multiple.db");
         // provide enough funds for multiple transfers + gas
         executor
-            .contract_executor
             .state_manager
             .state_tree
             .update_account(from, crate::state::state_tree::Account::new(200_000, 0));

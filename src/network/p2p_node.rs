@@ -1,6 +1,7 @@
+use async_trait::async_trait;
 use crate::core::{Block, Transaction};
 use crate::dag::blockdag::BlockDAG;
-use crate::network::{GossipProtocol, NetworkMessage, PeerManager, SyncManager};
+use crate::network::{GossipProtocol, NetworkInterface, NetworkMessage, PeerManager, SyncManager};
 use crate::state::state_manager::StateManager;
 use futures::StreamExt;
 use libp2p::{
@@ -334,5 +335,16 @@ impl P2PNode {
             .into_iter()
             .map(|p| p.to_string())
             .collect()
+    }
+}
+
+#[async_trait]
+impl NetworkInterface for P2PNode {
+    async fn broadcast_block(&self, block: crate::core::Block) -> Result<(), String> {
+        self.broadcast_block(block).await
+    }
+
+    async fn broadcast_transaction(&self, tx: crate::core::Transaction) -> Result<(), String> {
+        self.broadcast_transaction(tx).await
     }
 }

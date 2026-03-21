@@ -22,6 +22,24 @@ pub struct FeeConfig {
     pub address_limit_window: u64, // seconds
 }
 
+impl Default for FeeConfig {
+    fn default() -> Self {
+        Self {
+            target_block_utilization: 0.75,
+            base_fee_adjust_up_percent: 115,
+            base_fee_adjust_down_percent: 95,
+            base_fee_min: 1,
+            base_fee_max: 1_000_000,
+            ema_alpha: 0.2,
+            congestion_threshold: 0.9,
+            max_mempool_size: 50000,
+            min_fee_threshold: 1,
+            tx_per_address_limit: 100,
+            address_limit_window: 60,
+        }
+    }
+}
+
 /// Mempool entry with fee information
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MempoolEntry {
@@ -53,6 +71,7 @@ impl PartialOrd for MempoolEntry {
 impl MempoolEntry {
     /// Create new mempool entry
     pub fn new(tx: Arc<Transaction>, base_fee: u64) -> Self {
+        let from = tx.from;
         // Estimate size (rough approximation)
         let size_bytes = 200; // Rough estimate for transaction size
         let effective_fee_per_byte = if tx.gas_limit > 0 {
@@ -70,7 +89,7 @@ impl MempoolEntry {
             max_fee,
             size_bytes,
             inserted_at: Instant::now(),
-            sender: [0u8; 20], // TODO: extract from transaction
+            sender: from,
         }
     }
 }
@@ -87,7 +106,7 @@ pub struct FeeEstimator {
 pub struct FeeMarket {
     config: FeeConfig,
     dag: Arc<RwLock<BlockDAG>>,
-    mempool: Arc<RwLock<TxDagMempool>>,
+    mempool: Arc<TxDagMempool>,
     base_fee: Arc<RwLock<u64>>,
     ema_base_fee: Arc<RwLock<f64>>,
     congestion_metrics: Arc<RwLock<CongestionMetrics>>,
@@ -111,7 +130,7 @@ impl FeeMarket {
     pub fn new(
         config: FeeConfig,
         dag: Arc<RwLock<BlockDAG>>,
-        mempool: Arc<RwLock<TxDagMempool>>,
+        mempool: Arc<TxDagMempool>,
     ) -> Self {
         let base_fee_min = config.base_fee_min;
         let congestion_metrics = CongestionMetrics {
@@ -156,9 +175,8 @@ impl FeeMarket {
         }
 
         // Add to TxDagMempool
-        let mempool = self.mempool.read();
         let tx_clone = tx.clone();
-        mempool.add_transaction(tx, vec![], None)?;
+        self.mempool.add_transaction(tx, vec![], None)?;
 
         // Add to sorted mempool
         let mut sorted = self.sorted_mempool.write();
@@ -175,7 +193,6 @@ impl FeeMarket {
 
     /// Remove transaction from fee market
     pub async fn remove_transaction(&self, tx_hash: &[u8; 32]) -> Result<(), String> {
-        let _mempool = self.mempool.read();
         // Note: TxDagMempool might not have remove method, assume it does or add
         // For now, just remove from sorted mempool
         let mut sorted = self.sorted_mempool.write();
@@ -263,7 +280,6 @@ impl FeeMarket {
     /// Update congestion metrics
     pub async fn update_congestion_metrics(&self) {
         let dag = self.dag.read();
-        let _mempool = self.mempool.read();
         let sorted = self.sorted_mempool.read();
 
         // Mempool pressure

@@ -216,8 +216,43 @@ impl DiscoveryManager {
         info!("Added bootstrap peer: {}", peer_clone.address);
     }
 
-    /// Get currently connected peers as strings
-    pub fn get_connected_peer_ids(&self) -> Vec<String> {
+    /// Add known peer
+    pub fn add_known_peer(&self, peer_id: PeerId, address: Option<Multiaddr>) {
+        let mut peers = self.peers.write();
+        if !peers.contains_key(&peer_id) {
+            let peer_data = PeerData {
+                peer_id,
+                addresses: address.into_iter().collect(),
+                reputation: ReputationScore::default(),
+                last_seen: Instant::now(),
+                connected: false,
+                connection_attempts: 0,
+                successful_connections: 0,
+                messages_sent: 0,
+                messages_received: 0,
+                bytes_sent: 0,
+                bytes_received: 0,
+                first_discovered: Instant::now(),
+            };
+            peers.insert(peer_id, peer_data);
+            info!("Added known peer: {}", peer_id);
+        }
+    }
+
+    /// Get known peers
+    pub fn get_known_peers(&self) -> Vec<PeerId> {
+        self.peers.read().keys().cloned().collect()
+    }
+
+    /// Clear known peers
+    pub fn clear_known_peers(&self) {
+        let mut peers = self.peers.write();
+        peers.clear();
+        info!("Cleared all known peers");
+    }
+
+    /// Get connected peer addresses
+    pub fn get_connected_peer_addresses(&self) -> Vec<String> {
         self.peers
             .read()
             .values()
@@ -469,15 +504,16 @@ mod tests {
 
     #[test]
     fn test_known_peers() {
-        let _dm = DiscoveryManager::new(PeerId::random());
+        let dm = DiscoveryManager::new(PeerId::random());
 
-        // TODO: Implement add_known_peer and related methods
-        // dm.add_known_peer("QmPeer1".to_string());
-        // dm.add_known_peer("QmPeer2".to_string());
-        // assert_eq!(dm.get_known_peers().len(), 2);
+        let peer1 = PeerId::random();
+        let peer2 = PeerId::random();
+        dm.add_known_peer(peer1, None);
+        dm.add_known_peer(peer2, None);
+        assert_eq!(dm.get_known_peers().len(), 2);
 
-        // dm.clear_known_peers();
-        // assert_eq!(dm.get_known_peers().len(), 0);
+        dm.clear_known_peers();
+        assert_eq!(dm.get_known_peers().len(), 0);
     }
 
     #[test]

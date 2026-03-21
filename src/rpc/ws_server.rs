@@ -266,7 +266,7 @@ mod tests {
 
         match deserialized {
             WsMessage::Event(_) => assert!(true),
-            _ => panic!("Wrong message type"),
+            other => panic!("Wrong message type: {:?}", other),
         }
     }
 }

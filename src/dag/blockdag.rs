@@ -352,12 +352,20 @@ impl BlockDAG {
             0
         };
 
+        let tip_height = self
+            .get_tip_blocks()
+            .iter()
+            .map(|b| b.header.chain_height)
+            .max()
+            .unwrap_or(0);
+
         DAGStats {
             total_blocks: self.store.block_count(),
             total_transactions: total_txs,
             num_tips: tips.len(),
             avg_parents_per_block: avg_parents,
             total_size_bytes: self.store.total_size(),
+            tip_height,
         }
     }
 
@@ -495,6 +503,7 @@ pub struct DAGStats {
     pub num_tips: usize,
     pub avg_parents_per_block: usize,
     pub total_size_bytes: usize,
+    pub tip_height: u64,
 }
 
 /// DAG Export structure

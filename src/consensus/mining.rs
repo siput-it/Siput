@@ -1,6 +1,7 @@
 use crate::consensus::{BlueSetManager, DaaManager, FeeMarket, GhostDagManager};
 use crate::core::block::BlockHeader;
-use crate::core::{Address, Block, BlockHash, Transaction};
+use crate::core::{Address, BlockHash, Transaction};
+use crate::core::transaction::TxPayload;
 use crate::dag::blockdag::BlockDAG;
 use chrono;
 use parking_lot::RwLock;
@@ -136,22 +137,7 @@ impl UtxoManager {
 }
 
 impl EventEmitter {
-    pub fn emit_new_block(&self, _block: Block) {}
-}
-
-impl GhostDagManager {
-    pub fn get_virtual_selected_parent(&self) -> BlockHash {
-        [0u8; 32]
-    }
-    pub fn get_blue_score(&self, _hash: &BlockHash) -> Option<u64> {
-        Some(1)
-    }
-    pub fn get_virtual_blue_score(&self) -> u64 {
-        1
-    }
-    pub fn update_ordering(&self, _hash: &BlockHash) -> Result<(), String> {
-        Ok(())
-    }
+    pub fn emit_new_block(&self, _block: &dyn crate::core::ConsensusBlock) {}
 }
 
 impl BlueSetManager {
@@ -166,6 +152,8 @@ impl BlueSetManager {
 /// Mining Service for idle block production
 pub struct MiningService {
     pub state: Arc<RwLock<NodeState>>,
+    pub consensus: Arc<Consensus>,
+    pub consensus_engine: Arc<dyn crate::consensus::ConsensusEngine>,
     pub stop_flag: Arc<AtomicBool>,
     pub mining_threads: usize,
     pub block_interval: Duration,
@@ -177,6 +165,8 @@ pub struct MiningService {
 impl MiningService {
     pub fn new(
         state: Arc<RwLock<NodeState>>,
+        consensus: Arc<Consensus>,
+        consensus_engine: Arc<dyn crate::consensus::ConsensusEngine>,
         mining_threads: usize,
         block_interval: Duration,
         miner_address: Address,
@@ -185,6 +175,8 @@ impl MiningService {
     ) -> Self {
         Self {
             state,
+            consensus,
+            consensus_engine,
             stop_flag: Arc::new(AtomicBool::new(false)),
             mining_threads,
             block_interval,
@@ -205,18 +197,19 @@ impl MiningService {
         let (block_tx, block_rx) = mpsc::unbounded_channel();
 
         // Start commit thread
-        let state_clone = self.state.clone();
+        let consensus_clone = self.consensus.clone();
         let stop_flag_clone = self.stop_flag.clone();
         tokio::task::spawn_blocking(move || {
-            Self::commit_thread(state_clone, block_rx, stop_flag_clone);
+            Self::commit_thread(consensus_clone, block_rx, stop_flag_clone);
         });
 
         // Start mining worker threads
         for i in 0..self.mining_threads {
             let state_clone = self.state.clone();
+            let consensus_clone = self.consensus.clone();
+            let consensus_engine_clone = self.consensus_engine.clone();
             let block_tx_clone = block_tx.clone();
             let stop_flag_clone = self.stop_flag.clone();
-            let miner_address = self.miner_address;
             let max_merge_parents = self.max_merge_parents;
             let allow_empty_blocks = self.allow_empty_blocks;
             let block_interval = self.block_interval;
@@ -225,10 +218,10 @@ impl MiningService {
                 info!("Mining worker {} started", i);
                 Self::mining_worker(
                     i,
-                    state_clone,
+                    consensus_clone,
+                    consensus_engine_clone,
                     block_tx_clone,
                     stop_flag_clone,
-                    miner_address,
                     max_merge_parents,
                     allow_empty_blocks,
                     block_interval,
@@ -246,10 +239,10 @@ impl MiningService {
     /// Mining worker thread
     fn mining_worker(
         id: usize,
-        state: Arc<RwLock<NodeState>>,
-        block_tx: mpsc::UnboundedSender<Block>,
+        consensus: Arc<Consensus>,
+        consensus_engine: Arc<dyn crate::consensus::ConsensusEngine>,
+        block_tx: mpsc::UnboundedSender<crate::core::Block>,
         stop_flag: Arc<AtomicBool>,
-        _miner_address: Address,
         max_merge_parents: usize,
         allow_empty_blocks: bool,
         block_interval: Duration,
@@ -275,8 +268,7 @@ impl MiningService {
             };
 
             if current_template.is_none() || last_template_build.elapsed() > rebuild_interval {
-                let state_read = state.read();
-                match build_block_template(&state_read, max_merge_parents, allow_empty_blocks) {
+                match build_block_template(&consensus, max_merge_parents, allow_empty_blocks) {
                     Ok(template) => {
                         if template.transactions.is_empty() {
                             info!(
@@ -328,15 +320,15 @@ impl MiningService {
                     // Check difficulty
                     if meets_difficulty(&hash, template_clone.difficulty) {
                         // Found valid block
-                        let block = Block {
+                        let block = crate::core::Block {
                             hash,
                             header: BlockHeader {
                                 parent_hashes: template_clone.parents.clone(),
                                 timestamp: template_clone.timestamp,
                                 nonce,
                                 difficulty: template_clone.difficulty,
-                                base_fee: 0,           // placeholder
-                                state_root: [0u8; 32], // placeholder
+                                base_fee: consensus.fee_market.lock().get_base_fee(),
+                                state_root: template_clone.state_root,
                                 version: 1,
                                 blue_score: template_clone.blue_score,
                                 selected_parent: Some(template_clone.parents[0]),
@@ -344,8 +336,11 @@ impl MiningService {
                                 topo_index: template_clone.daa_score,
                             },
                             transactions: template_clone.transactions.clone(),
-                            producer: [0u8; 20], // placeholder
-                            reward: 0,           // placeholder
+                            producer: template_clone.producer,
+                            reward: match &template_clone.coinbase.payload {
+                                TxPayload::Coinbase { amount, .. } => *amount,
+                                _ => 0,
+                            },
                             height: template_clone.blue_score,
                         };
 
@@ -362,8 +357,7 @@ impl MiningService {
                     nonce += 1;
 
                     // Check if template is stale
-                    let state_read = state.read();
-                    if Self::is_template_stale(&state_read, &template_clone) {
+                    if Self::is_template_stale(&consensus, consensus_engine.as_ref(), &template_clone) {
                         current_template = None;
                         break;
                     }
@@ -376,63 +370,48 @@ impl MiningService {
 
     /// Commit thread for safe block insertion
     fn commit_thread(
-        state: Arc<RwLock<NodeState>>,
-        mut block_rx: mpsc::UnboundedReceiver<Block>,
+        consensus: Arc<Consensus>,
+        mut block_rx: mpsc::UnboundedReceiver<crate::core::Block>,
         stop_flag: Arc<AtomicBool>,
     ) {
         while !stop_flag.load(Ordering::SeqCst) {
             match block_rx.blocking_recv() {
                 Some(block) => {
                     // Safe commit phase
-                    let state_write = state.write();
 
                     // Validate parent still valid
-                    if !Self::validate_parent(&state_write, &block.header.parent_hashes[0]) {
+                    if !Self::validate_parent(&consensus, &block.header.parent_hashes[0]) {
                         warn!("Template invalidated - parent changed");
                         continue;
                     }
 
                     // Insert block into DAG
-                    if let Err(e) = state_write.dag.write().insert_block(block.clone()) {
+                    if let Err(e) = consensus.blockdag.write().insert_block(block.clone()) {
                         error!("Failed to insert block: {}", e);
                         continue;
                     }
 
-                    // Update ghostdag ordering
-                    if let Err(e) = state_write.ghostdag.update_ordering(&block.hash) {
-                        error!("Failed to update ghostdag: {}", e);
-                        continue;
-                    }
-
-                    // Update blue set cache
-                    if let Err(e) = state_write.blue_set.update_cache(&block.hash) {
-                        error!("Failed to update blue set: {}", e);
-                        continue;
-                    }
-
-                    // Update reachability cache
-                    if let Err(e) = state_write.reachability.update(&block.hash) {
-                        error!("Failed to update reachability: {}", e);
-                        continue;
-                    }
-
                     // Update DAA window
-                    if let Err(e) = state_write.daa.update_window(block.header.timestamp) {
+                    if let Err(e) = consensus.daa.lock().update_window(block.header.timestamp, block.header.blue_score) {
                         error!("Failed to update DAA: {}", e);
                         continue;
                     }
 
-                    // Reward miner
-                    if let Err(e) = state_write
-                        .utxo
-                        .reward_miner(&block.hash, block.header.blue_score)
-                    {
-                        error!("Failed to reward miner: {}", e);
-                        continue;
-                    }
+                    // Emit new block event - TODO: add event system
+                    // consensus.events.emit_new_block(block.clone());
 
-                    // Emit new block event
-                    state_write.events.emit_new_block(block.clone());
+                    // Index the new block
+                    if let Err(e) = consensus.block_indexer.index_block(&block) {
+                        error!("Failed to index block: {:?}", e);
+                    }
+                    for tx in &block.transactions {
+                        if let Err(e) = consensus.tx_indexer.index_transaction(tx, Some(&block.hash)) {
+                            error!("Failed to index transaction: {:?}", e);
+                        }
+                        if let Err(e) = consensus.address_indexer.index_address_from_transaction(tx, block.header.timestamp) {
+                            error!("Failed to index address: {:?}", e);
+                        }
+                    }
 
                     info!("DAG tip updated to {}", hex::encode(block.hash));
                 }
@@ -441,22 +420,26 @@ impl MiningService {
         }
     }
 
-    /// Check if template is stale
-    fn is_template_stale(state: &NodeState, template: &BlockTemplate) -> bool {
+    /// Check if template is stale using consensus engine abstraction
+    fn is_template_stale(
+        consensus: &Consensus,
+        engine: &dyn crate::consensus::ConsensusEngine,
+        template: &BlockTemplate,
+    ) -> bool {
         // Check if virtual selected parent changed
-        let current_virtual = state.ghostdag.get_virtual_selected_parent();
+        let current_virtual = engine.get_virtual_selected_parent();
         if current_virtual != template.parents[0] {
             return true;
         }
 
         // Check if difficulty changed
-        let current_difficulty = state.daa.get_current_difficulty();
+        let current_difficulty = consensus.daa.lock().get_current_difficulty();
         if current_difficulty != template.difficulty {
             return true;
         }
 
         // Check blue score gap
-        let current_blue_score = state.ghostdag.get_virtual_blue_score();
+        let current_blue_score = engine.get_virtual_blue_score();
         if current_blue_score.saturating_sub(template.blue_score) > 10 {
             return true;
         }
@@ -465,30 +448,29 @@ impl MiningService {
     }
 
     /// Validate parent is still valid
-    fn validate_parent(_state: &NodeState, _parent: &BlockHash) -> bool {
+    fn validate_parent(_consensus: &Consensus, _parent: &BlockHash) -> bool {
         true // Placeholder - always valid for now
     }
 }
 
 /// Build deterministic block template
 fn build_block_template(
-    state: &NodeState,
+    consensus: &Consensus,
     max_merge_parents: usize,
     allow_empty_blocks: bool,
 ) -> Result<BlockTemplate, String> {
     // Get virtual selected parent from ghostdag
-    let virtual_parent = state.ghostdag.get_virtual_selected_parent();
+    let virtual_parent = consensus.ghostdag.read().get_virtual_selected_parent();
 
     // Select merge parents with bounded merge depth
-    let merge_parents = state
-        .blue_set
-        .select_merge_parents(&virtual_parent, max_merge_parents);
+    // TODO: implement blue set manager
+    let merge_parents = vec![]; // Placeholder
     let parents = std::iter::once(virtual_parent)
         .chain(merge_parents)
         .collect::<Vec<_>>();
 
     // Calculate difficulty target from DAA
-    let difficulty = state.daa.get_current_difficulty();
+    let difficulty = consensus.daa.lock().get_current_difficulty();
 
     // Calculate monotonic timestamp
     let timestamp = std::time::SystemTime::now()
@@ -497,19 +479,19 @@ fn build_block_template(
         .as_secs();
 
     // Calculate blue_score = parent.blue_score + 1
-    let parent_blue_score = state
+    let parent_blue_score = consensus
         .ghostdag
+        .read()
         .get_blue_score(&virtual_parent)
-        .ok_or("Parent blue score not found")?;
+        .unwrap_or(0);
     let blue_score = parent_blue_score + 1;
 
     // Calculate DAA score
-    let daa_score = state.daa.get_current_daa_score() + 1;
+    let daa_score = consensus.daa.lock().get_current_daa_score() + 1;
 
-    // Get transactions from fee_market priority queue
-    // TODO: Make this async when mining_worker is async
-    let arc_transactions: Vec<Arc<Transaction>> = vec![]; // Placeholder - need async fee market access
-    let transactions: Vec<Transaction> = arc_transactions.iter().map(|tx| (**tx).clone()).collect();
+    // Get transactions from mempool
+    let mempool_txs = consensus.mempool.get_ready_transactions();
+    let transactions: Vec<Transaction> = mempool_txs.into_iter().map(|m| m.transaction).collect();
 
     // Allow empty blocks if configured and no transactions available
     if transactions.is_empty() && !allow_empty_blocks {
@@ -517,8 +499,12 @@ fn build_block_template(
     }
 
     // Build coinbase transaction
-    let reward = state.daa.calculate_block_reward(blue_score);
-    let coinbase = build_coinbase(state.miner_address, reward, blue_score)?;
+    let reward = consensus.daa.lock().calculate_block_reward(blue_score);
+    let miner_address = consensus.block_producer.producer_id;
+    let coinbase = build_coinbase(miner_address, reward, blue_score)?;
+
+    // Get state root from state manager
+    let state_root = consensus.state_manager.lock().get_state_root();
 
     // Calculate merkle root
     let mut hashes = vec![coinbase.hash()];
@@ -535,8 +521,8 @@ fn build_block_template(
         daa_score,
         merkle_root,
         coinbase,
-        state_root: [0u8; 32], // TODO: Get from state manager when available
-        producer: state.miner_address,
+        state_root,
+        producer: miner_address,
     })
 }
 
@@ -636,7 +622,7 @@ pub struct MiningWorker {
     pub id: usize,
     pub is_active: Arc<AtomicBool>,
     pub template: Arc<RwLock<Option<MiningTemplate>>>,
-    pub result_tx: mpsc::UnboundedSender<(usize, Block)>,
+    pub result_tx: mpsc::UnboundedSender<(usize, crate::core::Block)>,
     pub miner_address: Address,
 }
 
@@ -724,10 +710,15 @@ pub fn meets_difficulty(hash: &BlockHash, difficulty: u32) -> bool {
 #[derive(Clone)]
 pub struct Consensus {
     pub blockdag: Arc<RwLock<crate::dag::blockdag::BlockDAG>>,
-    pub ghostdag: Arc<RwLock<crate::consensus::ghostdag::GHOSTDAGEngine>>,
+    pub ghostdag: Arc<RwLock<crate::consensus::ghostdag::GhostDagManager>>,
     pub state_manager: Arc<parking_lot::Mutex<crate::state::state_manager::StateManager>>,
     pub mempool: Arc<crate::mempool::TxDagMempool>,
     pub block_producer: Arc<crate::block::BlockProducer>,
+    pub fee_market: Arc<parking_lot::Mutex<FeeMarket>>,
+    pub daa: Arc<parking_lot::Mutex<DaaManager>>,
+    pub block_indexer: Arc<crate::indexer::BlockIndexer>,
+    pub tx_indexer: Arc<crate::indexer::TransactionIndexer>,
+    pub address_indexer: Arc<crate::indexer::AddressIndexer>,
 }
 
 /// Real continuous PoW mining controller
@@ -1083,7 +1074,7 @@ impl MiningController {
         let mut transactions = vec![template.coinbase.clone()];
         transactions.extend(template.transactions.clone());
 
-        let mut block = Block::new(
+        let mut block = crate::core::Block::new(
             header.parent_hashes.clone(),
             header.timestamp,
             transactions,
@@ -1146,5 +1137,15 @@ impl MiningController {
             let tx_hash_arr: [u8; 32] = tx_hash.try_into().unwrap_or([0u8; 32]);
             consensus.mempool.remove_transaction(&tx_hash_arr);
         }
+    }
+}
+
+impl crate::ConsensusInterface for Consensus {
+    fn get_current_height(&self) -> u64 {
+        self.blockdag.read().get_stats().tip_height
+    }
+
+    fn get_current_hash(&self) -> BlockHash {
+        self.blockdag.read().get_tips().first().cloned().unwrap_or([0u8; 32])
     }
 }

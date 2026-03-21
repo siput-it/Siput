@@ -35,6 +35,45 @@ pub struct WasmRuntime {
     linker: Linker<RuntimeState>,
 }
 
+/// Runtime interface for dependency injection and loose coupling with execution.
+pub trait WasmRuntimeInterface: Send + Sync {
+    fn instantiate_contract(
+        &self,
+        bytecode: &[u8],
+        state: RuntimeState,
+        gas_limit: u64,
+    ) -> Result<(Store<RuntimeState>, Instance)>;
+
+    fn call_function(
+        &self,
+        store: &mut Store<RuntimeState>,
+        instance: &Instance,
+        func_name: &str,
+        args: &[Val],
+    ) -> Result<Box<[Val]>>;
+}
+
+impl WasmRuntimeInterface for WasmRuntime {
+    fn instantiate_contract(
+        &self,
+        bytecode: &[u8],
+        state: RuntimeState,
+        gas_limit: u64,
+    ) -> Result<(Store<RuntimeState>, Instance)> {
+        WasmRuntime::instantiate_contract(self, bytecode, state, gas_limit)
+    }
+
+    fn call_function(
+        &self,
+        store: &mut Store<RuntimeState>,
+        instance: &Instance,
+        func_name: &str,
+        args: &[Val],
+    ) -> Result<Box<[Val]>> {
+        WasmRuntime::call_function(self, store, instance, func_name, args)
+    }
+}
+
 impl WasmRuntime {
     /// create new runtime and register host functions
     pub fn new() -> Self {
@@ -116,6 +155,31 @@ impl WasmRuntime {
         let mut results = vec![Val::I32(0); ty.results().len()];
         func.call(&mut *store, args, &mut results)?;
         Ok(results.into_boxed_slice())
+    }
+}
+
+impl crate::vm::VmEngine for WasmRuntime {
+    fn instantiate_contract(
+        &self,
+        bytecode: &[u8],
+        state: crate::vm::RuntimeState,
+        gas_limit: u64,
+    ) -> Result<(Store<RuntimeState>, Instance)> {
+        self.instantiate_contract(bytecode, state, gas_limit)
+    }
+
+    fn call_function(
+        &self,
+        store: &mut Store<RuntimeState>,
+        instance: &Instance,
+        func_name: &str,
+        args: &[Val],
+    ) -> Result<Box<[Val]>> {
+        self.call_function(store, instance, func_name, args)
+    }
+
+    fn execute_contract(&self, _contract_address: &[u8; 20], _method: &str, _args: &[u8]) -> Result<Vec<u8>, String> {
+        Err("WasmRuntime does not support execute_contract directly".to_string())
     }
 }
 

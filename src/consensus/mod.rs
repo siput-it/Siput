@@ -2,10 +2,12 @@ pub mod blue_set;
 pub mod daa;
 pub mod dag_traversal;
 pub mod error;
+pub mod engine;
 pub mod fee_market;
 pub mod ghostdag;
 pub mod mining;
 
+pub use engine::ConsensusEngine;
 pub use blue_set::{
     BlueSet, BlueSetCache, BlueSetConfig, BlueSetManager, BlueSetResult, BlueSetStats,
 };

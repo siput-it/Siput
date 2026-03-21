@@ -262,7 +262,7 @@ mod tests {
         assert_eq!(msgs.len(), 1);
         match &msgs[0] {
             NetworkMessage::Inventory(h) => assert_eq!(*h, block.hash),
-            _ => panic!("expected inventory message"),
+            other => panic!("expected inventory message, got {:?}", other),
         }
     }
 
